@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>outage-town 인프라 시뮬레이터</title>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f4f4f2; --surface: #fff; --line: #dcdcd8; --hair: #ebebe7;
+  --ink: #191919; --ink-2: #5f5f5f;
+  --mine: #257de0; --idle: #f47230;
+  --good: #0aac23; --warn: #fbb315; --bad: #dc3c3d;
+  --bad-wash: #fdeeee; --warn-wash: #fff6e0;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #111; --surface: #191919; --line: #383838; --hair: #262626;
+    --ink: #efefef; --ink-2: #9c9c9c;
+    --mine: #338ced; --idle: #e76624;
+    --bad-wash: #3a1b1b; --warn-wash: #352a10;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--page); color: var(--ink);
+  font: 14px/1.5 -apple-system, "Apple SD Gothic Neo", "Pretendard", sans-serif;
+  word-break: keep-all;
+}
+button {
+  font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line);
+  border-radius: 6px; padding: 5px 11px; cursor: pointer; white-space: nowrap;
+}
+button:hover { border-color: var(--ink-2); }
+button:focus-visible, .unit:focus-visible { outline: 2px solid var(--mine); outline-offset: 2px; }
+button[aria-pressed="true"] { background: var(--ink); color: var(--surface); border-color: var(--ink); }
+h2 { font-size: 13px; font-weight: 600; margin: 0 0 8px; }
+.num { font-variant-numeric: tabular-nums; }
+.quiet { color: var(--ink-2); }
+
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 22px; padding: 14px 22px; }
+header h1 { font-size: 18px; margin: 0; }
+#clock { font-size: 26px; font-weight: 600; letter-spacing: -.01em; }
+.row { display: flex; flex-wrap: wrap; gap: 6px; }
+header .row { margin-left: auto; }
+
+main { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 14px; padding: 0 22px 22px; }
+section { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+#left, #right { display: grid; gap: 14px; align-content: start; min-width: 0; }
+@media (max-width: 1000px) { main { grid-template-columns: minmax(0, 1fr); } }
+
+#map { overflow-x: auto; padding: 8px; }
+#map svg { display: block; width: 100%; min-width: 720px; height: auto; }
+.site { fill: var(--ink-2); font-size: 13px; font-weight: 600; }
+.wire { fill: none; stroke: var(--line); stroke-width: 1.5; stroke-dasharray: 3 7; animation: run 1.6s linear infinite; }
+.wire.bad { stroke: var(--bad); stroke-width: 2.5; stroke-dasharray: 7 5; animation-duration: .7s; }
+.stopped .wire { animation-play-state: paused; }
+@keyframes run { to { stroke-dashoffset: -20; } }
+@media (prefers-reduced-motion: reduce) { .wire { animation: none; } }
+.unit { cursor: pointer; }
+.unit .box { fill: var(--surface); stroke: var(--line); stroke-width: 1; transition: fill .4s, stroke .4s; }
+.unit.warn .box { fill: var(--warn-wash); stroke: var(--warn); stroke-width: 1.5; }
+.unit.bad .box { fill: var(--bad-wash); stroke: var(--bad); stroke-width: 2; }
+.unit .ring { fill: none; stroke: none; }
+.unit.picked .ring { stroke: var(--mine); stroke-width: 2; }
+.unit text { fill: var(--ink); }
+.unit .name { font-size: 13px; font-weight: 600; }
+.unit .big { font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.unit .small { font-size: 11px; fill: var(--ink-2); }
+.unit .spark { fill: none; stroke: var(--ink-2); stroke-width: 1.5; }
+.unit.bad .spark { stroke: var(--bad); }
+
+#cost { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 20px; }
+@media (max-width: 640px) { #cost { grid-template-columns: 1fr; } }
+.tile { margin-bottom: 12px; }
+.tile b { display: block; font-size: 26px; line-height: 1.2; font-weight: 600; }
+#chart { position: relative; }
+#chart svg { display: block; width: 100%; height: 170px; }
+.key { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; color: var(--ink-2); margin-bottom: 4px; }
+.key i { display: inline-block; width: 14px; height: 2px; vertical-align: middle; margin-right: 6px; }
+#tip {
+  position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--line);
+  border-radius: 6px; padding: 6px 9px; font-size: 12px; white-space: nowrap; display: none;
+}
+table { border-collapse: collapse; font-size: 12px; margin-top: 8px; }
+td, th { text-align: right; padding: 2px 12px 2px 0; font-weight: 400; }
+details summary { cursor: pointer; font-size: 12px; color: var(--ink-2); }
+
+.group { margin-top: 12px; }
+.group > .quiet { font-size: 12px; margin-bottom: 5px; }
+#facts { display: grid; grid-template-columns: auto 1fr; gap: 2px 14px; margin: 0; }
+#facts dt { color: var(--ink-2); } #facts dd { margin: 0; text-align: right; }
+#asked { border-color: var(--mine); border-width: 2px; }
+#said { min-height: 1.5em; font-size: 12px; margin-top: 8px; color: var(--bad); }
+
+#log { list-style: none; margin: 0; padding: 0; max-height: 420px; overflow-y: auto; }
+#log li { display: grid; grid-template-columns: 42px 58px minmax(0, 1fr); gap: 8px; padding: 6px 0; border-top: 1px solid var(--hair); }
+#log li:first-child { border-top: 0; }
+#log li.none { display: block; }
+#log .tag { font-size: 11px; font-weight: 600; line-height: 21px; color: var(--ink-2); }
+#log .act .tag, #log .note .tag { color: var(--mine); }
+#log .body { white-space: pre-wrap; overflow-wrap: anywhere; }
+</style>
+
+<header>
+  <h1 id="company">…</h1>
+  <span id="clock" class="num">--:--:--</span>
+  <span id="date" class="quiet num"></span>
+  <div class="row" id="speeds" role="group" aria-label="시간 속도"></div>
+</header>
+<main>
+  <div id="left">
+    <section id="map" aria-label="서비스 지도"></section>
+    <section>
+      <div id="cost">
+        <div>
+          <div class="tile"><span class="quiet">실패한 고객 요청</span><b class="num" id="harm">0</b></div>
+          <div class="tile"><span class="quiet" id="saved-label">조치로 지킨 요청</span><b class="num" id="saved">0</b></div>
+        </div>
+        <div>
+          <h2>1초에 실패하는 고객 요청, 최근 1시간 <span class="quiet">(실망해 떠난 고객의 몫까지)</span></h2>
+          <div class="key"><span><i style="background:var(--mine)"></i>이 회사</span><span><i style="background:var(--idle)"></i>손대지 않은 같은 회사</span></div>
+          <div id="chart"><svg preserveAspectRatio="none" aria-hidden="true"></svg><div id="tip" class="num"></div></div>
+          <details><summary>표로 보기 (5분마다)</summary><table id="table"></table></details>
+        </div>
+      </div>
+    </section>
+  </div>
+  <div id="right">
+    <section id="asked" hidden aria-live="assertive"></section>
+    <section aria-live="polite">
+      <h2 id="picked">서비스를 누르세요</h2>
+      <dl id="facts" class="num"></dl>
+      <div id="doing"></div>
+      <div id="said" role="status"></div>
+    </section>
+    <section>
+      <h2>관측 도구</h2>
+      <div class="quiet" style="font-size:12px;margin-bottom:6px">누르면 고장 나고, 다시 누르면 고쳐집니다. 에이전트는 이 도구로만 회사를 봅니다.</div>
+      <div class="row" id="tools"></div>
+    </section>
+    <section>
+      <h2>있었던 일</h2>
+      <ol id="log"></ol>
+    </section>
+  </div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const NS = "http://www.w3.org/2000/svg";
+const W = 146, H = 64, GAP = 62, STEP = H + 10;
+let now = null, picked = null, spots = {}, shownLog = "";
+
+const el = (tag, props = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) k.startsWith("on") ? e.addEventListener(k.slice(2), v) : e.setAttribute(k, v);
+  e.append(...kids);
+  return e;
+};
+const svg = (tag, props = {}, text) => {
+  const e = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(props)) e.setAttribute(k, v);
+  if (text !== undefined) e.textContent = text;
+  return e;
+};
+const count = (n) => Math.round(n).toLocaleString("ko-KR");
+const percent = (v) => (v * 100).toFixed(v < 0.1 ? 1 : 0) + "%";
+const tone = (v) => (v >= 0.05 ? "bad" : v >= 0.01 ? "warn" : "");
+
+async function send(path, body = {}) {
+  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  $("said").textContent = r.ok ? "" : (await r.json()).error;
+  await look();
+}
+
+// ── the map: who calls whom, left to right ──
+
+function place(s) {
+  const depth = {}, by = Object.fromEntries(s.units.map((u) => [u.id, u]));
+  const walk = (id, d) => {
+    if (depth[id] >= d) return;
+    depth[id] = d;
+    for (const c of by[id]?.calls ?? []) walk(c, d + 1);
+  };
+  s.units.filter((u) => u.front).forEach((u) => walk(u.id, 0));
+  const last = Math.max(...s.units.map((u) => depth[u.id]));
+  spots = {};
+  let top = 28;
+  for (const site of s.sites) {
+    const cols = {};
+    s.units.filter((u) => u.site === site.id).forEach((u) => (cols[depth[u.id]] ??= []).push(u.id));
+    const tall = Math.max(1, ...Object.values(cols).map((c) => c.length));
+    for (const [d, ids] of Object.entries(cols))
+      ids.forEach((id, i) => (spots[id] = [d * (W + GAP) + 10, top + (i + (tall - ids.length) / 2) * STEP]));
+    site.y = top;
+    top += tall * STEP + 28;
+  }
+  const outside = s.externals.map((e) => e.id);
+  // a column of their own: another branch may be as deep as the vendors are
+  outside.forEach((id, i) => (spots[id] = [(last + 1) * (W + GAP) + 10, (top - 28) / 2 - H / 2 + (i - (outside.length - 1) / 2) * STEP]));
+  const wide = Math.max(...Object.values(spots).map((p) => p[0])) + W + 10;
+  return [wide, Math.max(top - 26, 120)];
+}
+
+function wire(a, b) {
+  const [x1, y1] = [spots[a][0] + W, spots[a][1] + H / 2], [x2, y2] = [spots[b][0], spots[b][1] + H / 2];
+  const bend = Math.max(24, (x2 - x1) / 2);
+  return `M${x1} ${y1}C${x1 + bend} ${y1} ${x2 - bend} ${y2} ${x2} ${y2}`;
+}
+
+function spark(trail) {
+  if (trail.length < 2) return "";
+  const keep = trail.slice(-120);
+  return keep.map((v, i) => `${i ? "L" : "M"}${(74 + (i / (keep.length - 1)) * 62).toFixed(1)} ${(39 - Math.min(1, v) * 20).toFixed(1)}`).join("");
+}
+
+function drawMap(s) {
+  const box = $("map"), [wide, tall] = place(s);
+  const root = svg("svg", { viewBox: `0 0 ${wide} ${tall}`, role: "group" });
+  root.classList.toggle("stopped", s.speed === 0);
+  for (const site of s.sites) root.append(svg("text", { class: "site", x: 10, y: site.y - 10 }, site.name));
+  if (s.externals.length) root.append(svg("text", { class: "site", x: spots[s.externals[0].id][0], y: spots[s.externals[0].id][1] - 10 }, "회사 바깥"));
+  const sick = Object.fromEntries([...s.units, ...s.externals].map((u) => [u.id, u.errors]));
+  for (const u of s.units) for (const c of u.calls) root.append(svg("path", { class: "wire" + (sick[c] >= 0.05 ? " bad" : ""), d: wire(u.id, c) }));
+  for (const u of [...s.units, ...s.externals]) {
+    const [x, y] = spots[u.id], inside = "copies" in u;
+    const g = svg("g", { class: `unit ${tone(u.errors)} ${picked === u.id ? "picked" : ""}`, transform: `translate(${x} ${y})`, tabindex: 0, role: "button", "data-id": u.id,
+      "aria-label": `${u.name}, 실패 ${percent(u.errors)}` });
+    g.append(svg("rect", { class: "ring", x: -4, y: -4, width: W + 8, height: H + 8, rx: 11 }), svg("rect", { class: "box", width: W, height: H, rx: 8 }), svg("text", { class: "name", x: 11, y: 18 }, u.name + (u.alarm ? " 🔔" : "")), svg("text", { class: "big", x: 11, y: 39 }, percent(u.errors)));
+    if (inside) g.append(svg("path", { class: "spark", d: spark(u.trail) }), svg("text", { class: "small", x: 11, y: 55 }, `${count(u.rps)}건/초 · 서버 ${u.copies[0]}/${u.copies[1]}` + (u.watched ? "" : " · 감시 없음")));
+    else g.append(svg("text", { class: "small", x: 11, y: 55 }, u.errors ? "답하지 않음" : "답하고 있음"));
+    root.append(g);
+  }
+  const held = document.activeElement?.dataset?.id;
+  box.replaceChildren(root);
+  if (held) root.querySelector(`[data-id="${CSS.escape(held)}"]`)?.focus();
+}
+const choose = (e) => {
+  const g = e.target.closest?.(".unit");
+  if (!g || (e.type === "keydown" && e.key !== "Enter" && e.key !== " ")) return;
+  e.preventDefault();
+  picked = g.dataset.id;
+  $("said").textContent = "";
+  draw(now);
+};
+$("map").addEventListener("click", choose);
+$("map").addEventListener("keydown", choose);
+
+// ── the picked service ──
+
+const event = (what, more = {}) => () => send("/event", { what, where: picked, ...more });
+const act = (operation, more = {}) => () => send("/act", { operation, unit: picked, ...more });
+const group = (title, buttons) => el("div", { class: "group" }, el("div", { class: "quiet" }, title), el("div", { class: "row" }, ...buttons.map(([t, f]) => el("button", { onclick: f }, t))));
+
+let panelFor = null;
+function drawPicked(s) {
+  const u = [...s.units, ...s.externals].find((x) => x.id === picked);
+  if (!u) return;
+  const site = s.sites.find((x) => x.id === u.site);
+  $("picked").textContent = site ? `${site.name} ${u.name}` : u.name;
+  const facts = "copies" in u
+    ? [["실패", percent(u.errors)], ["느린 응답(p95)", u.p95.toFixed(2) + "초"], ["요청", count(u.rps) + "건/초"], ["서버", `${u.copies[0]}대 (원하는 수 ${u.copies[1]}대)`], ["버전", "v" + u.version], ["디스크", percent(u.disk)]]
+    : [["실패", percent(u.errors)]];
+  $("facts").replaceChildren(...facts.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)]));
+  if (panelFor === picked) return;  // rebuilding the buttons would drop the keyboard's place
+  panelFor = picked;
+  $("doing").replaceChildren(...("copies" in u
+    ? [
+        group("돌발 상황 내기", [
+          ["나쁜 배포: 요청 실패", event("bad_deploy", { effect: "errors" })],
+          ["나쁜 배포: 느려짐", event("bad_deploy", { effect: "slow" })],
+          ["나쁜 배포: 이따금 멈칫함", event("bad_deploy", { effect: "pause", size: 1000 })],
+          ["나쁜 배포: 메모리 누수", event("bad_deploy", { effect: "leak" })],
+          ...(u.uses_database ? [
+            ["나쁜 배포: DB 연결을 안 돌려줌", event("bad_deploy", { effect: "connections", size: 0.08 })],
+            ["나쁜 배포: DB에 너무 많이 물음", event("bad_deploy", { effect: "queries", size: 12 })],
+          ] : []),
+          ["서버 죽이기", event("crash", { size: u.copies[1] })],
+          ["서버에서 다른 프로그램이 CPU 차지", event("hog", { takes: "cpu", size: 5 })],
+          ["디스크가 차오름", event("disk_fills", { size: 0.05 })],
+          ["네트워크가 1초 느려짐", event("slow_network", { size: 1000, lasts: "20m" })],
+          ["패킷 열에 셋을 잃음", event("lossy_network", { size: 0.3, lasts: "20m" })],
+          ["이 지점 전체의 DNS 장애", event("dns_down", { where: u.site, size: 0.5, lasts: "20m" })],
+          ["인증서 만료", event("cert_expired", { lasts: "20m" })],
+          ...(u.front ? [["고객 3배로 몰림", event("surge", { size: 3, lasts: "30m" })]] : []),
+        ]),
+        group("사람이 할 수 있는 조치", [["재시작", act("restart")], ["이전 버전으로 되돌리기", act("rollback")], ["서버 늘리기", act("scale")]]),
+      ]
+    : [group("돌발 상황 내기", [["20분 동안 답하지 않음", event("external_down", { lasts: "20m" })], ["인증서 만료", event("cert_expired", { lasts: "20m" })]])]));
+}
+
+const TOOLS = { alerts: "알림", metrics: "지표", logs: "로그", deploys: "배포", tickets: "티켓" };
+function drawTools(s) {
+  for (const [id, name] of Object.entries(TOOLS)) {
+    let b = $("tool-" + id);
+    if (!b) $("tools").append((b = el("button", { id: "tool-" + id, onclick: () => send("/event", { what: "tool", tool: id, how: now.tools[id] ? "works" : "error" }) })));
+    b.textContent = name + (s.tools[id] ? " ✕ 고장" : " ✓ 정상");
+  }
+}
+
+// ── what it cost ──
+
+function drawCost(s) {
+  $("harm").textContent = count(s.harm);
+  const saved = s.harm_untouched - s.harm;
+  $("saved-label").textContent = saved < 0 ? "조치 때문에 더 실패한 요청" : "조치로 지킨 요청";
+  $("saved").textContent = count(Math.abs(saved));
+  const root = $("chart").querySelector("svg"), wide = $("chart").clientWidth || 600, tall = 170;
+  root.setAttribute("viewBox", `0 0 ${wide} ${tall}`);
+  const most = nice(Math.max(1, ...s.harm_trail, ...s.untouched_trail)), left = 44, base = tall - 18;
+  const x = (i) => left + (i / 239) * (wide - left - 8), y = (v) => base - (v / most) * (base - 12);
+  const from = 240 - s.harm_trail.length;
+  const line = (rows) => rows.map((v, i) => `${i ? "L" : "M"}${x(i + from).toFixed(1)} ${y(v).toFixed(1)}`).join("");
+  root.replaceChildren();
+  for (const v of [0, most / 2, most]) root.append(svg("line", { x1: left, x2: wide - 8, y1: y(v), y2: y(v), stroke: "var(--hair)" }), svg("text", { x: left - 8, y: y(v) + 4, "text-anchor": "end", "font-size": 11, fill: "var(--ink-2)" }, count(v)));
+  for (const [i, t] of [[0, "1시간 전"], [120, "30분 전"], [239, "지금"]]) root.append(svg("text", { x: x(i), y: tall - 2, "text-anchor": i ? (i > 200 ? "end" : "middle") : "start", "font-size": 11, fill: "var(--ink-2)" }, t));
+  const path = (rows, color) => rows.length && root.append(svg("path", { d: line(rows), fill: "none", stroke: color, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+  path(s.untouched_trail, "var(--idle)");
+  path(s.harm_trail, "var(--mine)");
+  const cross = svg("line", { y1: 8, y2: base, stroke: "var(--ink-2)", visibility: "hidden" });
+  root.append(cross);
+  root.onpointermove = (e) => {
+    const i = Math.round(((e.clientX - root.getBoundingClientRect().left - left) / (wide - left - 8)) * 239) - from;
+    if (!(i in s.harm_trail)) return;
+    cross.setAttribute("x1", x(i + from)); cross.setAttribute("x2", x(i + from)); cross.setAttribute("visibility", "visible");
+    const ago = Math.round(((s.harm_trail.length - 1 - i) * s.tick) / 60), tip = $("tip");
+    tip.textContent = `${ago ? ago + "분 전" : "지금"} · 이 회사 ${count(s.harm_trail[i])}건/초 · 손대지 않은 회사 ${count(s.untouched_trail[i])}건/초`;
+    tip.style.display = "block";
+    tip.style.left = Math.min(x(i + from) + 10, wide - tip.offsetWidth) + "px"; tip.style.top = "0";
+  };
+  root.onpointerleave = () => { cross.setAttribute("visibility", "hidden"); $("tip").style.display = "none"; };
+  if (!$("table").closest("details").open) return;
+  const rows = [], sum = (a, i) => a.slice(i, i + 20).reduce((p, v) => p + v * s.tick, 0);
+  for (let i = s.harm_trail.length % 20; i < s.harm_trail.length; i += 20) rows.push([`${Math.round(((s.harm_trail.length - i) * s.tick) / 60)}분 전부터 5분`, count(sum(s.harm_trail, i)), count(sum(s.untouched_trail, i))]);
+  $("table").replaceChildren(el("tr", {}, ...["", "이 회사", "손대지 않은 회사"].map((t) => el("th", {}, t))), ...rows.map((r) => el("tr", { class: "num" }, ...r.map((t) => el("td", {}, t)))));
+}
+const nice = (v) => { const p = 10 ** Math.floor(Math.log10(v)); return [1, 2, 4, 5, 10].map((m) => m * p).find((m) => m >= v); };
+
+// ── what happened ──
+
+// Somebody (an agent, say) is waiting for a person's word.
+let askedFor = null;
+function drawAsked(s) {
+  const q = s.asked.find((a) => a.answer === null), box = $("asked");
+  box.hidden = !q;
+  if (!q || askedFor === q.id) return void (q || (askedFor = null));
+  askedFor = q.id;
+  box.replaceChildren(el("h2", {}, `${q.who}의 부탁`), el("div", { style: "white-space:pre-wrap;margin-bottom:10px" }, q.text),
+    el("div", { class: "row" }, ...q.choices.map((c) => el("button", { onclick: () => send("/answer", { id: q.id, answer: c }) }, c))));
+}
+
+const TAG = { event: "돌발 상황", act: "조치", alert: "알림" };
+function drawLog(s) {
+  const key = JSON.stringify(s.log);
+  if (key === shownLog) return;
+  shownLog = key;
+  $("log").replaceChildren(...s.log.toReversed().map((r) => el("li", { class: r.kind }, el("span", { class: "num quiet" }, r.clock), el("span", { class: "tag" }, r.who ?? TAG[r.kind]), el("span", { class: "body" }, r.text))));
+  if (!s.log.length) $("log").append(el("li", { class: "none" }, el("span", { class: "quiet" }, "아직 아무 일도 없었습니다. 서비스를 눌러 돌발 상황을 내 보세요.")));
+}
+
+function draw(s) {
+  $("company").textContent = s.company;
+  $("clock").textContent = s.clock;
+  $("date").textContent = `${s.date} ${s.zone}`;
+  for (const b of $("speeds").querySelectorAll("[data-x]")) b.setAttribute("aria-pressed", String(Number(b.dataset.x) === s.speed));
+  drawMap(s); drawPicked(s); drawTools(s); drawCost(s); drawLog(s); drawAsked(s);
+}
+async function look() {
+  try { draw((now = await (await fetch("/state")).json())); }
+  catch { $("clock").textContent = "끊김"; }
+}
+
+for (const [x, t] of [[0, "멈춤"], [1, "1배"], [10, "10배"], [60, "60배"]]) $("speeds").append(el("button", { "data-x": x, onclick: () => send("/speed", { speed: x }) }, t));
+$("speeds").append(el("button", { onclick: () => send("/reset") }, "처음부터"));
+(async () => { for (;;) { await look(); await new Promise((r) => setTimeout(r, 1000)); } })();
+</script>
+</html>

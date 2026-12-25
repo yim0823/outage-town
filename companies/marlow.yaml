@@ -1,0 +1,53 @@
+# 온라인 서점. 지어낸 회사다. 데이터베이스와 서버 대수까지 적은 본보기라, 연결이 바닥나고 디스크가 차고
+# 이웃 때문에 느려지는 일까지 난다.
+company: Marlow
+about: 온라인 서점 (가상)
+timezone: Asia/Seoul
+starts: 2027-04-12 18:00
+busiest_hour: 21
+seed: 5
+machines: 8  # 지점마다 서버 8대. 같은 서버에 뜬 서비스는 서로의 탓에 느려진다
+
+sites:
+  main: {name: 본점, code: mn}
+  west: {name: 서부, code: ws, share: 0.4}
+
+services:
+  storefront:
+    name: 매장 화면
+    rps: 80
+    replicas: 4
+    latency_ms: 18
+    think_s: 6  # 답을 받고 나서 다음 것을 누른다. 느려지면 요청도 준다
+    optional: [recommend]  # 추천이 없어도 화면은 나간다
+    pages:
+      책 보기: {share: 6, calls: [book], at_once: [recommend, review]}
+      찾기: {share: 3, calls: [search]}
+      사기: {share: 1, calls: [checkout]}
+  partner-api: {name: 제휴 창구, rps: 15, latency_ms: 12, calls: [book, search]}
+  search:    {name: 찾기, latency_ms: 45, replicas: 3, blocking: false}
+  book:      {name: 책 정보, latency_ms: 15, calls: {book-db: 2}}
+  recommend: {name: 추천, latency_ms: 60, blocking: false}
+  review:    {name: 서평, latency_ms: 20, calls: [book-db]}
+  checkout:  {name: 주문, latency_ms: 40, calls: {order-db: 3, book: 1, pay: 1}, after: {mailer: 1}}
+  pay:       {name: 결제, latency_ms: 35, calls: {order-db: 1, pg: 1}}
+  mailer:    {name: 메일, latency_ms: 30, replicas: 2, blocking: false}
+  book-db:   {name: 책 데이터베이스, kind: database, replicas: 2, latency_ms: 4, headroom: 3}
+  order-db:  {name: 주문 데이터베이스, kind: database, replicas: 1, latency_ms: 6, headroom: 4}
+
+externals:
+  pg: {name: 결제대행사, latency_ms: 160}
+
+names:
+  alerts: {service: "{service}", region: "{site}"}
+  metrics: "{service}-{code}"
+  logs: {app: "{service}", region: "{code}"}
+  deploys: "{service}.{site}"
+  tickets: "{site_name}/{name}"
+
+alerts:
+  - {name: ErrorRatioHigh, metric: error_ratio, above: 0.05}
+  - {name: DiskAlmostFull, metric: disk_ratio, above: 0.9, severity: warn}
+  - {name: NoConnections, metric: busy_worker_ratio, above: 0.95, for_minutes: 5, severity: warn}
+
+unwatched: [mailer@west]

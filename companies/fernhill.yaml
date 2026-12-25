@@ -1,0 +1,39 @@
+# 병원 네 곳의 진료 예약. 지어낸 회사다. 이름 짓는 법, 알림 기준, 넘기는 규칙이 Tidewell과 다르다.
+company: Fernhill
+about: 병원 네 곳의 진료 예약과 접수 (가상)
+timezone: Asia/Seoul
+starts: 2027-03-08 08:00
+busiest_hour: 10
+seed: 7
+
+sites:
+  suwon:   {name: 수원, code: sw}
+  daejeon: {name: 대전, code: dj, share: 0.7}
+  gwangju: {name: 광주, code: gj, share: 0.5}
+  jeju:    {name: 제주, code: jj, share: 0.3}
+
+services:
+  reception: {name: 접수창구, short: rcp, rps: 40, calls: [schedule, patient]}
+  kiosk:     {name: 키오스크, short: ksk, rps: 25, latency_ms: 30, calls: [reception-api]}
+  reception-api: {name: 접수 서버, short: rapi, latency_ms: 35, calls: [schedule, insurance]}
+  schedule:  {name: 예약표, short: sch, latency_ms: 40, replicas: 4, calls: [patient, doctor]}
+  patient:   {name: 환자정보, short: pat, latency_ms: 30, replicas: 4}
+  doctor:    {name: 의료진 일정, short: doc, latency_ms: 25, replicas: 2}
+  insurance: {name: 보험조회, short: ins, latency_ms: 40, timeout_ms: 3000, retries: 2, calls: [insurer]}
+
+externals:
+  insurer: {name: 보험사 조회망, latency_ms: 400}
+
+names:
+  alerts: {app: "{SHORT}", branch: "{site}"}
+  metrics: "{short}.{code}"
+  logs: {container: "{service}", cluster: "{CODE}"}
+  deploys: "{code}-{short}"
+  tickets: "{site_name} {name}"
+
+alerts:
+  - {name: 요청실패, metric: error_ratio, above: 0.03, for_minutes: 5}
+  - {name: 워커부족, metric: busy_worker_ratio, above: 0.95, for_minutes: 5, severity: warn}
+  - {name: 메모리, metric: memory_ratio, above: 0.9, for_minutes: 2, severity: warn}
+
+unwatched: [doctor@jeju, insurance@gwangju]

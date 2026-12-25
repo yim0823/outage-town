@@ -1,0 +1,52 @@
+# Google's public demo shop "Online Boutique" (Apache-2.0), as its own source says it works:
+# github.com/GoogleCloudPlatform/microservices-demo — frontend/handlers.go, checkoutservice/main.go,
+# recommendation_server.py for who calls whom; loadgenerator/locustfile.py for who asks for what.
+# Nothing here was read off the recordings except where it says so.
+company: Online Boutique
+about: 공개 예제 상점 (실제 측정과 비교하려고 세운다)
+timezone: UTC
+starts: 2027-01-04 09:00
+busiest_hour: 9
+sites: {one: one}
+hop_ms: 1.5
+machines: 1 # the paper does not say how many; so every service may feel every other
+latency_buckets_ms: [0.5, 1, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 30000]  # Istio's
+alerts: []
+
+
+# none of them holds a thread while it waits, sets a deadline, or asks again
+x-go: &go {blocking: false, timeout_ms: 60000, retries: 0, headroom: 6}
+
+services:
+  frontend:
+    name: frontend
+    <<: *go
+    rps: 52
+    # locust: 1-10 s between tasks, 28 page requests in 19 tasks
+    think_s: 3.7
+    optional: [adservice]
+    pages: # shares: how often each comes in one round of the load generator's weights
+      home:     {share: 3, calls: {currencyservice: 10, productcatalogservice: 1, cartservice: 1, adservice: 1}}
+      product:  {share: 13, calls: {productcatalogservice: 6, currencyservice: 2, cartservice: 1, recommendationservice: 1, adservice: 1}}
+      currency: {share: 2}
+      add:      {share: 3, calls: {productcatalogservice: 1, cartservice: 1}}
+      # baskets grow while somebody shops: three in four hold two things, one holds five
+      cart:     {share: 4.5, calls: {currencyservice: 4, cartservice: 1, recommendationservice: 1, productcatalogservice: 7, shippingservice: 1}}
+      bigcart:  {share: 1.5, calls: {currencyservice: 7, cartservice: 1, recommendationservice: 1, productcatalogservice: 10, shippingservice: 1}}
+      order:    {share: 1, calls: {checkoutservice: 1, recommendationservice: 1, productcatalogservice: 5, currencyservice: 1}}
+  checkoutservice:
+    name: checkoutservice
+    <<: *go
+    optional: [emailservice]
+    pages:
+      two:  {share: 3, calls: {cartservice: 2, productcatalogservice: 2, currencyservice: 3, shippingservice: 2, paymentservice: 1, emailservice: 1}}
+      five: {share: 1, calls: {cartservice: 2, productcatalogservice: 5, currencyservice: 6, shippingservice: 2, paymentservice: 1, emailservice: 1}}
+  recommendationservice: {<<: *go, name: recommendationservice, calls: [productcatalogservice]}
+  cartservice: {<<: *go, name: cartservice, calls: [redis]}
+  adservice: {<<: *go, name: adservice}
+  currencyservice: {<<: *go, name: currencyservice}
+  productcatalogservice: {<<: *go, name: productcatalogservice}
+  shippingservice: {<<: *go, name: shippingservice}
+  paymentservice: {<<: *go, name: paymentservice}
+  emailservice: {<<: *go, name: emailservice}
+  redis: {<<: *go, name: redis, latency_ms: 0.3}

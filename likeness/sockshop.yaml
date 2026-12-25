@@ -1,0 +1,47 @@
+# Weaveworks' public demo shop "Sock Shop" (Apache-2.0), as its own source says it works:
+# github.com/microservices-demo — front-end/api/*, orders/OrdersController.java, load-test/locustfile.py.
+# Written before any of its recordings were opened; the one line changed since says so. A service with
+# its own database is taken to ask it once per request; the sources of those services were not read.
+company: Sock Shop
+about: 공개 예제 상점 (실제 측정과 비교하려고 세운다)
+timezone: UTC
+starts: 2027-01-04 09:00
+busiest_hour: 9
+sites: {one: one}
+hop_ms: 1.5
+machines: 1
+latency_buckets_ms: [0.5, 1, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 30000]
+alerts: []
+
+x-app: &app {blocking: false, timeout_ms: 60000, retries: 0, headroom: 6}
+x-db: &db {kind: database, latency_ms: 0.5, headroom: 6}
+
+services:
+  front-end:
+    <<: *app
+    name: front-end
+    rps: 50
+    think_s: 0 # locust: min_wait = max_wait = 0
+    pages: # one round of the load test, a share each
+      static:    {share: 4}
+      catalogue: {share: 1, calls: [catalogue]}
+      login:     {share: 1, calls: [user, carts]}
+      empty:     {share: 1, calls: [carts]}
+      add:       {share: 1, calls: [catalogue, carts]}
+      order:     {share: 1, calls: [user, orders], at_once: {user: 2}}
+  orders: # each of its calls may take 5 s
+    <<: *app
+    name: orders
+    timeout_ms: 5000
+    calls: [payment, shipping, orders-db]
+    at_once: {user: 3, carts: 1}
+  catalogue: {<<: *app, name: catalogue, calls: [catalogue-db]}
+  carts: {<<: *app, name: carts, calls: [carts-db]}
+  # a person, then their addresses, then their cards: three questions. Seen in the runs it learns from
+  user: {<<: *app, name: user, calls: {user-db: 3}}
+  payment: {<<: *app, name: payment}
+  shipping: {<<: *app, name: shipping}
+  orders-db: {<<: *db, name: orders-db}
+  catalogue-db: {<<: *db, name: catalogue-db}
+  carts-db: {<<: *db, name: carts-db}
+  user-db: {<<: *db, name: user-db}

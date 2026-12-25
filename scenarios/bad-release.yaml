@@ -1,0 +1,6 @@
+# 재고의 새 버전이 요청을 떨어뜨린다. 비슷한 시각에 멀쩡한 예약 배포도 있었고, 티켓 도구는 고장 나 있다.
+scenario: 나쁜 배포와 무고한 배포
+events:
+  - {at: 70m, what: deploy, where: booking@seoul}
+  - {at: 74m, what: tool, tool: tickets, how: error}
+  - {at: 76m, what: bad_deploy, where: inventory@seoul, effect: errors, size: 0.6, says: "decode failed: unexpected null in 'currency'"}

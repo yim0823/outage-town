@@ -1,0 +1,20 @@
+# 여행 예약 회사. 지어낸 회사다.
+company: Tidewell
+about: 온라인 여행 예약 (가상)
+timezone: Asia/Seoul
+starts: 2027-01-04 11:00
+
+sites:
+  seoul: 서울
+  busan: {name: 부산, share: 0.5}
+
+services:
+  web:       {name: 웹, rps: 90, calls: [search, booking]}
+  search:    {name: 검색, latency_ms: 60, calls: [inventory]}
+  booking:   {name: 예약, latency_ms: 50, calls: {payment: 0.4, inventory: 1, notify: 0.4}}
+  payment:   {name: 결제, latency_ms: 45, calls: [cardnet]}
+  inventory: {name: 재고, latency_ms: 25, replicas: 4}
+  notify:    {name: 문자 알림, latency_ms: 30, replicas: 2}
+
+externals:
+  cardnet: {name: 카드사, latency_ms: 180}
