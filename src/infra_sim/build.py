@@ -37,7 +37,7 @@ class Draft:
         said = "".join(f"# - {n}\n" for n in self.notes)
         body = yaml.safe_dump(self.company, allow_unicode=True, sort_keys=False, width=110)
         head = say(
-            "자동으로 만든 초안이다. 짐작한 것:", "A draft, written by a program. What it guessed:"
+            "자동으로 만든 초안입니다. 추정한 값:", "Generated draft. Values that were guessed:"
         )
         return f"# {head}\n{said}{body}"
 
@@ -66,8 +66,8 @@ def from_seen(
     notes = []
     if gone := sorted(set(numbers) - kept):
         why = say(
-            f"요청이 거의 없어 뺀 서비스 {len(gone)}개",
-            f"services left out, hardly any requests ({len(gone)})",
+            f"요청이 거의 없어 제외한 서비스 {len(gone)}개",
+            f"services left out because they get almost no requests ({len(gone)})",
         )
         notes.append(f"{why}: {', '.join(gone)}")
     edges = list(dict.fromkeys((a, b) for a, b in calls if a in kept and b in kept and a != b))
@@ -110,8 +110,8 @@ def from_seen(
             after[b] = waits.pop(b)
             notes.append(
                 say(
-                    f"{s}는 {b}의 답을 기다리지 않는 것으로 봄 (기다리면 지금보다 느려야 함)",
-                    f"{s} does not wait for {b} (it would be slower than it is)",
+                    f"{s}는 {b}를 비동기로 호출한다고 추정 (응답을 기다린다면 실제보다 느려야 함)",
+                    f"{s} is assumed to call {b} asynchronously (waiting would make it slower than measured)",
                 )
             )
         rest = sum(costs(b) for b in waits)
@@ -120,8 +120,8 @@ def from_seen(
             weighs = {b: w * part for b, w in weighs.items()}
             notes.append(
                 say(
-                    f"{s}가 묻는 것은 남들이 묻는 것보다 가볍다고 봄 (아니면 지금보다 느려야 함)",
-                    f"what {s} asks for is lighter than what others ask (it would be slower than it is)",
+                    f"{s}의 호출은 다른 서비스의 호출보다 가볍다고 추정 (아니면 실제보다 느려야 함)",
+                    f"calls from {s} are assumed to be cheaper than calls from others (otherwise it would be slower than measured)",
                 )
             )
             rest = takes[s] * 0.95
@@ -132,11 +132,23 @@ def from_seen(
         if light := {ids[b]: round(weighs[b], 3) for b in waits if abs(weighs[b] - 1) > 0.02}:
             row["weighs"] = light
         services[ids[s]] = row
+    notes.append(
+        say(
+            "타임아웃은 60초, 재시도는 0번, 레플리카 수와 알림 규칙은 기본값으로 설정",
+            "timeouts set to 60 s, no retries; replica counts and alert rules left at their defaults",
+        )
+    )
+    notes.append(
+        say(
+            "호출 횟수는 두 서비스의 요청 수를 비교해 추정",
+            "calls per request worked out from the request counts of the two services",
+        )
+    )
+    notes += _stores([s for s, row in services.items() if row.get("kind") == "database"])
     company = {
         "company": name,
         "sites": {"one": "one"},
         "hop_ms": 0,
-        "alerts": [],
         "services": services,
     }
     return Draft(_reached(company, notes), ids, notes)
@@ -199,7 +211,7 @@ def _no_loops(edges: list[tuple[str, str]]) -> tuple[list, list]:
 
 
 def _cut(looped: Iterable[tuple[str, str]]) -> list[str]:
-    why = say("서로 부르는 고리를 끊느라 뺀 호출", "call left out, to break a circle")
+    why = say("순환 호출이라 제외한 호출", "call left out to break a cycle")
     return [f"{why}: {a} → {b}" for a, b in looped]
 
 
@@ -213,10 +225,20 @@ def _reached(company: dict[str, Any], notes: list[str]) -> dict[str, Any]:
             seen.add(at)
             todo += [*services[at].get("calls", {}), *services[at].get("after", {})]
     if gone := [s for s in services if s not in seen]:
-        why = say("아무 요청도 가지 않아 뺀 서비스", "services left out, no request reaches them")
+        why = say(
+            "요청이 들어오지 않아 제외한 서비스",
+            "services left out because no request reaches them",
+        )
         notes.append(f"{why}: {', '.join(gone)}")
     company["services"] = {s: row for s, row in services.items() if s in seen}
     return company
+
+
+def _stores(found: list[str]) -> list[str]:
+    names = ", ".join(found)
+    return [
+        say(f"이름을 보고 데이터베이스로 정함: {names}", f"taken for databases by name: {names}")
+    ] * bool(found)
 
 
 # ── Kubernetes manifests ──
@@ -271,14 +293,15 @@ def from_kubernetes(name: str, text: str, front: str | None = None, rps: float =
         services[ids[w]] = row
     notes = [
         say(
-            "누가 누구를 몇 번 부르는지는 매니페스트에 없어 한 번으로 둠",
-            "how often one calls another is not in manifests: once",
+            "매니페스트에는 호출 횟수가 없어 요청당 1번으로 설정",
+            "manifests do not say how often services call each other: set to once per request",
         ),
         say(
-            f"걸리는 시간은 기본값(40ms), 고객 요청은 초당 {rps:g}건으로 둠",
-            f"how long anything takes: the default (40ms). Customers' requests: {rps:g} a second",
+            f"처리 시간은 기본값(40ms), 고객 요청은 초당 {rps:g}건으로 설정",
+            f"service times set to the default (40 ms), customer requests to {rps:g} per second",
         ),
     ]
+    notes += _stores([s for s, row in services.items() if row.get("kind") == "database"])
     notes += _cut(looped)
     company = {"company": name, "sites": {"one": "one"}, "services": services}
     return Draft(_reached(company, notes), ids, notes)

@@ -327,25 +327,25 @@ class Company(_Strict):
             for c in s.weighs:
                 if c not in s.per_request:
                     wrong(
-                        f"services.{sid}.weighs: '{c}'를 부르지 않습니다",
+                        f"services.{sid}.weighs: '{c}'를 호출하지 않습니다",
                         f"services.{sid}.weighs: it does not call '{c}'",
                     )
             for c in s.optional:
                 if c not in s.per_request:
                     wrong(
-                        f"services.{sid}.optional: '{c}'를 부르지 않습니다",
+                        f"services.{sid}.optional: '{c}'를 호출하지 않습니다",
                         f"services.{sid}.optional: it does not call '{c}'",
                     )
             for where in s.sites or []:
                 if where not in self.sites:
                     wrong(
-                        f"services.{sid}.sites: '{where}'라는 지점이 없습니다",
+                        f"services.{sid}.sites: '{where}'라는 사이트가 없습니다",
                         f"services.{sid}.sites: there is no site '{where}'",
                     )
         if not any(s.rps for s in self.services.values()):
             wrong(
-                "services: 고객이 부르는 서비스가 하나는 있어야 합니다 (rps를 적으세요)",
-                "services: customers must reach at least one service (give it rps)",
+                "services: 고객 요청이 들어오는 서비스가 하나는 있어야 합니다 (그 서비스에 rps를 적으세요)",
+                "services: at least one service must take customer requests (give it rps)",
             )
         if out:
             return out
@@ -354,7 +354,7 @@ class Company(_Strict):
                 for c in s.per_request if self.runs(sid, site) else []:
                     if c in self.services and not self.runs(c, site):
                         wrong(
-                            f"{sid}@{site}가 부르는 {c}가 {site}에는 없습니다",
+                            f"{sid}@{site}가 호출하는 {c}가 {site}에는 없습니다",
                             f"{sid}@{site} calls {c}, which does not run at {site}",
                         )
         try:
@@ -368,13 +368,13 @@ class Company(_Strict):
         for unit in self.units:
             if unit not in reached:
                 wrong(
-                    f"{unit}: 아무 요청도 가지 않습니다 (부르는 서비스가 없습니다)",
+                    f"{unit}: 요청이 전혀 들어오지 않습니다 (호출하는 서비스가 없습니다)",
                     f"{unit}: no request ever reaches it (nothing calls it)",
                 )
         for unit in self.unwatched:
             if unit not in self.units:
                 wrong(
-                    f"unwatched: '{unit}'가 없습니다 (서비스@지점으로 적으세요)",
+                    f"unwatched: '{unit}'가 없습니다 (서비스@사이트로 적으세요)",
                     f"unwatched: there is no '{unit}' (write service@site)",
                 )
         for tool in TOOLS:
@@ -384,8 +384,8 @@ class Company(_Strict):
                     name = str(self.called(tool, unit))
                 except (KeyError, IndexError, ValueError) as exc:
                     wrong(
-                        f"names.{tool}: 쓸 수 없는 낱말입니다 ({exc})",
-                        f"names.{tool}: not a word it knows ({exc})",
+                        f"names.{tool}: 쓸 수 없는 변수입니다 ({exc})",
+                        f"names.{tool}: unknown variable ({exc})",
                     )
                     break
                 if name in seen:
@@ -467,8 +467,16 @@ def read_yaml(path: str | Path) -> dict:
     return {k: v for k, v in data.items() if not str(k).startswith("x-")}
 
 
-def explain(exc: ValidationError) -> str:
-    return "\n".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
+def explain(exc: ValidationError, lang: Language | None = None) -> str:
+    plain = {
+        "extra_forbidden": say(
+            "없는 키입니다. 철자를 확인하세요", "unknown key, check the spelling", lang
+        ),
+        "missing": say("필수 항목입니다", "required", lang),
+    }
+    return "\n".join(
+        f"{'.'.join(map(str, e['loc']))}: {plain.get(e['type'], e['msg'])}" for e in exc.errors()
+    )
 
 
 def load_company(path: str | Path, lang: Language | None = None) -> Company:
@@ -478,4 +486,4 @@ def load_company(path: str | Path, lang: Language | None = None) -> Company:
     try:
         return Company(**(data | ({"language": lang} if lang else {})))
     except ValidationError as exc:
-        raise CompanyError(f"{path}\n{explain(exc)}") from exc
+        raise CompanyError(f"{path}\n{explain(exc, lang)}") from exc

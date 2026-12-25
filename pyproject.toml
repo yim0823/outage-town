@@ -1,7 +1,7 @@
 [project]
 name = "outage-town"
 version = "0.1.0"
-description = "One YAML file is one company, and the company runs, breaks and can be fixed."
+description = "An infrastructure outage simulator for testing AI incident-response agents."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]

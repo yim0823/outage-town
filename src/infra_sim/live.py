@@ -151,7 +151,7 @@ class Live:
                 for t, e in w.happened
             ]
             log += [
-                {"t": a.at, "kind": "act", "text": _did(c, a, lang), "unit": a.unit}
+                {"t": a.at, "kind": "act", "text": did(c, a, lang), "unit": a.unit}
                 for a in w.actions
             ]
             log += [
@@ -224,14 +224,14 @@ class Live:
 # in Korean and in English; after each metric, its unit
 _METRIC = {
     "request_rate": ("초당 요청", "requests a second", "건", ""),
-    "error_ratio": ("실패", "failures", "%", "%"),
+    "error_ratio": ("에러율", "error rate", "%", "%"),
     "latency_p95_seconds": ("p95 응답", "p95 response", "초", " s"),
     "cpu_ratio": ("CPU", "CPU", "%", "%"),
     "memory_ratio": ("메모리", "memory", "%", "%"),
-    "busy_worker_ratio": ("일하는 워커", "busy workers", "%", "%"),
+    "busy_worker_ratio": ("사용 중인 워커", "busy workers", "%", "%"),
     "disk_ratio": ("디스크", "disk", "%", "%"),
-    "replicas_ready": ("떠 있는 서버", "servers up", "대", ""),
-    "replicas_wanted": ("있어야 할 서버", "servers wanted", "대", ""),
+    "replicas_ready": ("정상 레플리카", "ready replicas", "대", ""),
+    "replicas_wanted": ("목표 레플리카", "desired replicas", "대", ""),
 }
 
 
@@ -239,24 +239,28 @@ def _alarm(rule: AlertRule, lang: Language) -> str:
     ko, en, ko_unit, en_unit = _METRIC[rule.metric]
     limit, over = rule.limit * 100 if en_unit == "%" else rule.limit, rule.above is not None
     return say(
-        f"{ko} {limit:g}{ko_unit} {'넘음' if over else '밑돎'}",
+        f"{ko} {limit:g}{ko_unit} {'초과' if over else '미만'}",
         f"{en} {'above' if over else 'below'} {limit:g}{en_unit}",
         lang,
     )
 
 
 _BAD = {
-    "errors": ("요청을 떨어뜨리는", "fails requests"),
-    "slow": ("느려지는", "is slower"),
-    "pause": ("답마다 멈칫하는", "stalls before it answers"),
-    "leak": ("메모리가 새는", "leaks memory"),
+    "errors": ("요청이 실패하는", "requests failing"),
+    "slow": ("처리 속도가 느린", "slow processing"),
+    "pause": ("응답마다 일정하게 지연되는", "a fixed delay on every response"),
+    "leak": ("메모리 누수가 있는", "memory leak"),
     "connections": (
-        "데이터베이스 연결을 안 돌려주는",
-        "never gives its database connections back",
+        "DB 커넥션 누수가 있는",
+        "DB connection leak",
     ),
-    "queries": ("데이터베이스에 너무 많이 묻는", "asks its database far too much"),
+    "queries": ("DB 쿼리를 지나치게 많이 보내는", "DB query surge"),
 }
-_EATS = {"cpu": ("CPU를", "CPU"), "memory": ("메모리를", "memory"), "disk": ("디스크를", "disk")}
+_EATS = {
+    "cpu": ("CPU를 점유함", "hogs the CPU"),
+    "memory": ("메모리를 점유함", "hogs the memory"),
+    "disk": ("디스크에 부하를 줌", "puts heavy load on the disk"),
+}
 _TOOL = {
     "alerts": ("알림", "alert"),
     "metrics": ("지표", "metrics"),
@@ -265,17 +269,17 @@ _TOOL = {
     "tickets": ("티켓", "ticket"),
 }
 _HOW = {
-    "error": ("오류를 냄", "returns errors"),
-    "hang": ("답이 없음", "does not answer"),
-    "stale": ("옛 값에 멈춤", "is stuck on old values"),
-    "works": ("고쳐짐", "works again"),
+    "error": ("오류를 반환함", "returns errors"),
+    "hang": ("응답하지 않음", "does not respond"),
+    "stale": ("오래된 값만 보여 줌", "shows only stale values"),
+    "works": ("복구됨", "works again"),
 }
 _DID = {
     "restart": ("재시작", "restarted"),
-    "rollback": ("이전 버전으로", "rolled back"),
-    "scale": ("늘리기", "scaled"),
-    "stop": ("멈춤", "stopped"),
-    "undo": ("되돌림", "undone"),
+    "rollback": ("롤백", "rolled back"),
+    "scale": ("스케일", "scaled"),
+    "stop": ("중지", "stopped"),
+    "undo": ("원상 복구", "undone"),
 }
 
 
@@ -289,17 +293,17 @@ def _tell_ko(company: Company, e: Event) -> str:
     at = at or (company.say(e.where, "ko") if e.where else "")
     much = e.size or USUAL.get(e.what, 0.0)
     return {
-        "bad_deploy": f"{at}에 {_BAD[e.effect][0]} 버전이 나감",
-        "deploy": f"{at}에 멀쩡한 새 버전이 나감",
-        "surge": f"{at}에 고객이 평소의 {e.size or 3:g}배로 몰림",
-        "crash": f"{at} 서버 {int(e.size or 2)}대가 죽음",
-        "slow_network": f"{at} 쪽 네트워크가 {much:g}ms 느려짐",
-        "lossy_network": f"{at} 쪽 네트워크가 패킷의 {much * 100:g}%를 잃음",
-        "hog": f"{at} 서버에서 다른 프로그램이 {_EATS[e.takes][0]} 차지함",
-        "disk_fills": f"{at} 디스크가 1분에 {much * 100:g}%씩 참",
+        "bad_deploy": f"{at}에 {_BAD[e.effect][0]} 버전이 배포됨",
+        "deploy": f"{at}에 문제없는 새 버전이 배포됨",
+        "surge": f"{at} 트래픽이 평소의 {e.size or 3:g}배로 늘어남",
+        "crash": f"{at} 레플리카 {int(e.size or 2)}대가 중단됨",
+        "slow_network": f"{at} 네트워크 지연이 {much:g}ms 늘어남",
+        "lossy_network": f"{at} 네트워크에서 패킷 {much * 100:g}%가 손실됨",
+        "hog": f"{at} 서버에서 다른 프로그램이 {_EATS[e.takes][0]}",
+        "disk_fills": f"{at} 디스크가 분당 {much * 100:g}%씩 차오름",
         "cert_expired": f"{at} 인증서가 만료됨",
-        "dns_down": f"{at}에서 서버 이름 찾기(DNS)가 {much * 100:g}% 실패함",
-        "external_down": f"{josa(at or '업체', '이', '가')} 답하지 않음 (우리 회사 바깥)",
+        "dns_down": f"{at}에서 DNS 조회의 {much * 100:g}%가 실패함",
+        "external_down": f"{josa(at or '업체', '이', '가')} 응답하지 않음 (외부 업체)",
         "tool": f"{_TOOL[e.tool or 'alerts'][0]} 도구가 {_HOW[e.how][0]}{f' ({at})' if at else ''}",
         "ticket": f"{at}에 티켓: {e.says}",
     }[e.what]
@@ -310,26 +314,29 @@ def _tell_en(company: Company, e: Event) -> str:
     at = at or (company.say(e.where, "en") if e.where else "")
     much, lost = e.size or USUAL.get(e.what, 0.0), int(e.size or 2)
     return {
-        "bad_deploy": f"{at}: a new release {_BAD[e.effect][1]}",
-        "deploy": f"{at}: a harmless new release",
-        "surge": f"{at}: {e.size or 3:g}x the usual customers",
-        "crash": f"{at}: {lost} server{'s' if lost != 1 else ''} died",
-        "slow_network": f"{at}: the network got {much:g} ms slower",
-        "lossy_network": f"{at}: the network loses {much * 100:g}% of its packets",
-        "hog": f"{at}: another program is taking its servers' {_EATS[e.takes][1]}",
+        "bad_deploy": f"{at}: bad release, {_BAD[e.effect][1]}",
+        "deploy": f"{at}: harmless release",
+        "surge": f"{at}: traffic rises to {e.size or 3:g}x the usual",
+        "crash": f"{at}: {lost} replica{'s' if lost != 1 else ''} went down",
+        "slow_network": f"{at}: network latency rises by {much:g} ms",
+        "lossy_network": f"{at}: the network drops {much * 100:g}% of packets",
+        "hog": f"{at}: another program on its nodes {_EATS[e.takes][1]}",
         "disk_fills": f"{at}: the disk fills up by {much * 100:g}% a minute",
         "cert_expired": f"{at}: the certificate expired",
-        "dns_down": f"{at}: {much * 100:g}% of name lookups (DNS) fail",
-        "external_down": f"{at or 'A vendor'} is not answering (outside the company)",
+        "dns_down": f"{at}: {much * 100:g}% of DNS lookups fail",
+        "external_down": f"{at or 'A vendor'} is not responding (outside vendor)",
         "tool": f"The {_TOOL[e.tool or 'alerts'][1]} tool {_HOW[e.how][1]}{f' ({at})' if at else ''}",
-        "ticket": f"{at}: a ticket: {e.says}",
+        "ticket": f"{at}: ticket filed: {e.says}",
     }[e.what]
 
 
-def _did(company: Company, a: Any, lang: Language) -> str:
+def did(company: Company, a: Any, lang: Language) -> str:
     ko, en = _DID[a.operation]
+    one_by_one, some = " replicas, one at a time", " replicas"
+    detail = a.detail.replace(one_by_one, say("대를 한 대씩", one_by_one, lang))
+    detail = detail.replace(some, say("대", some, lang))
     who = company.say(a.unit, lang)
-    return say(f"{who} {ko} ({a.detail})", f"{who}: {en} ({a.detail})", lang)
+    return say(f"{who} {ko} ({detail})", f"{who}: {en} ({detail})", lang)
 
 
 # ── HTTP ──

@@ -11,11 +11,18 @@ from pathlib import Path
 from infra_sim import build, compare
 from infra_sim.company import CompanyError, load_company
 from infra_sim.likeness import LATENCY, OK, another_day, load_records, score
-from infra_sim.live import Live, Served, tell
-from infra_sim.scenario import draw_scenario, load_scenario, outcome, seconds, wait_for_call
+from infra_sim.live import Live, Served, did, tell
+from infra_sim.scenario import (
+    CURE,
+    draw_scenario,
+    load_scenario,
+    outcome,
+    seconds,
+    wait_for_call,
+)
 from infra_sim.tools import plug_in
 from infra_sim.words import LANGUAGES, Language, say, speak, speaking
-from infra_sim.world import OPERATIONS
+from infra_sim.world import OPERATIONS, ActionRefused
 
 
 PROG = "python -m infra_sim"
@@ -30,27 +37,42 @@ def main(argv: list[str] | None = None) -> int:
         return _run(rest, chosen.lang)
 
 
+def _a_time(text: str) -> float:
+    try:
+        return seconds(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+
+
 def _run(argv: list[str], lang: Language | None) -> int:
     ap = argparse.ArgumentParser(
         prog=PROG,
-        description=say("가상 회사를 세우고 돌립니다", "Builds a pretend company and runs it"),
+        description=say(
+            "가상 회사의 인프라를 시뮬레이션합니다", "Simulates a made-up company's infrastructure"
+        ),
         epilog=say(
-            "--lang ko|en 을 어디에나 붙여 말을 고릅니다",
-            "--lang ko|en, anywhere, picks the language",
+            "언어는 --lang ko 또는 --lang en으로 정합니다 (위치 무관)",
+            "set the language with --lang ko or --lang en, anywhere on the line",
         ),
     )
     sub = ap.add_subparsers(dest="do", required=True)
     for name, about in (
-        ("check", say("회사 설정이 돌 수 있는지 봅니다", "can this company file run?")),
+        (
+            "check",
+            say("회사 파일에 틀린 곳이 없는지 검사합니다", "check a company file for mistakes"),
+        ),
         (
             "play",
-            say("장면 하나를 끝까지 돌려 글로 보여 줍니다", "run one scenario to its end, as text"),
+            say(
+                "시나리오 하나를 화면 없이 끝까지 실행합니다",
+                "run one scenario to the end without the control room",
+            ),
         ),
         (
             "serve",
             say(
-                "도구 다섯 개와 관제 화면을 이 컴퓨터에 띄웁니다",
-                "five tools and a control room, on this computer",
+                "도구 API 다섯 개와 관제 화면을 로컬에서 실행합니다",
+                "start the five tool APIs and the control room on this machine",
             ),
         ),
     ):
@@ -61,7 +83,8 @@ def _run(argv: list[str], lang: Language | None) -> int:
                 "scenario",
                 nargs="?",
                 help=say(
-                    "장면 파일 (없으면 평범한 날)", "a scenario file (without: an ordinary day)"
+                    "시나리오 파일 (없으면 장애 없이 시작)",
+                    "a scenario file (omit it to start with no incident)",
                 ),
             )
             p.add_argument(
@@ -69,14 +92,15 @@ def _run(argv: list[str], lang: Language | None) -> int:
                 type=int,
                 metavar="N",
                 help=say(
-                    "파일 대신 N번으로 뽑은 장면", "instead of a file: scenario number N, drawn"
+                    "파일 대신 시드 N으로 만든 시나리오",
+                    "instead of a file: a scenario generated from seed N",
                 ),
             )
         if name == "play":
             p.add_argument(
                 "--act",
                 nargs=2,
-                metavar=(say("조치", "ACTION"), say("서비스@지점", "SERVICE@SITE")),
+                metavar=(say("조치", "ACTION"), say("서비스@사이트", "SERVICE@SITE")),
                 help=" · ".join(OPERATIONS),
             )
         if name == "serve":
@@ -84,29 +108,38 @@ def _run(argv: list[str], lang: Language | None) -> int:
                 "--port",
                 type=int,
                 default=9300,
-                help=say("첫 포트. 여섯 개를 씁니다", "the first port; it takes six"),
+                help=say(
+                    "시작 포트. 연속으로 여섯 개를 씁니다", "the first port; six in a row are used"
+                ),
             )
             p.add_argument("--tool", action="append", default=[], metavar=say("이름=파일.py", "NAME=FILE.py"),
-                           help=say("회사가 쓰는 다른 도구를 끼웁니다 (여러 번 적을 수 있음)",
-                                    "plug in another tool the company uses (may be repeated)"))  # fmt: skip
+                           help=say("다른 도구를 플러그인으로 추가합니다 (여러 번 쓸 수 있음)",
+                                    "add another tool as a plugin (may be repeated)"))  # fmt: skip
             p.add_argument(
                 "--speed",
                 type=float,
                 default=1.0,
-                help=say("몇 배로 빨리 흐를지", "how many times faster than real time"),
+                help=say(
+                    "배속 (10이면 실제보다 10배 빠름)",
+                    "speed-up (10 = ten times faster than real time)",
+                ),
             )
             p.add_argument(
                 "--from",
                 dest="start",
+                type=_a_time,
                 default="65m",
-                help=say("문을 연 지 얼마 뒤부터 볼지", "how long after opening to start"),
+                help=say(
+                    "시뮬레이션 시작 후 몇 분 시점부터 볼지 (예: 70m)",
+                    "simulated time to start watching from (e.g. 70m)",
+                ),
             )
     a_file = say("파일", "FILE")
     p = sub.add_parser(
         "build",
         help=say(
-            "회사가 이미 가진 것(매니페스트, 추적과 지표)으로 회사 파일 초안을 씁니다",
-            "draft a company file from what you have: manifests, or traces and metrics",
+            "쿠버네티스 매니페스트나 트레이싱·지표 데이터로 회사 파일 초안을 만듭니다",
+            "draft a company file from Kubernetes manifests, or from traces and metrics",
         ),
     )
     p.add_argument(
@@ -119,36 +152,34 @@ def _run(argv: list[str], lang: Language | None) -> int:
     p.add_argument(
         "--front",
         help=say(
-            "고객이 부르는 서비스 (안 적으면 아무도 부르지 않는 것)",
-            "the service customers reach (without: the one nobody calls)",
+            "고객 요청이 처음 들어오는 서비스 (없으면 호출하는 서비스가 없는 것을 고름)",
+            "the service customers hit first (default: the one no other service calls)",
         ),
     )
     p.add_argument(
         "--seen",
         metavar=a_file,
-        help=say(
-            "누가 누구를 부르나 + 평소 지표 (JSON)", "who calls whom + everyday metrics (JSON)"
-        ),
+        help=say("호출 관계와 평소 지표 (JSON)", "call graph and baseline metrics (JSON)"),
     )
     p.add_argument("--name", default="company")
     p = sub.add_parser(
         "compare",
         help=say(
-            "지난 장애를 다시 내 보고, 진짜와 얼마나 닮았는지 잽니다",
-            "break it the way it once broke, and measure how close it comes",
+            "과거 장애를 재현하고 실제 기록과 비교해 점수를 냅니다",
+            "reproduce past incidents and score them against the recordings",
         ),
     )
     p.add_argument("company")
     p.add_argument(
-        "records", help=say("지난 장애 기록 (JSON)", "recordings of past incidents (JSON)")
+        "records", help=say("과거 장애 기록 (JSON)", "recordings of past incidents (JSON)")
     )
     p.add_argument(
         "--learn",
         default="",
         metavar=say("서비스,…", "SERVICE,…"),
         help=say(
-            "이 서비스들의 장애로 배우고, 나머지로 잽니다",
-            "learn from these services' incidents, measure on the rest",
+            "이 서비스들의 장애로 보정하고, 나머지 장애로 점수를 냅니다",
+            "calibrate on these services' incidents, score on the rest",
         ),
     )
     p.add_argument(
@@ -156,7 +187,7 @@ def _run(argv: list[str], lang: Language | None) -> int:
         action="store_true",
         help=say(
             "기록의 응답 시간이 p90이 아니라 평균일 때",
-            "the recorded response times are averages, not p90",
+            "recorded response times are averages, not p90",
         ),
     )
     args = ap.parse_args(argv)
@@ -168,8 +199,8 @@ def _run(argv: list[str], lang: Language | None) -> int:
         if args.do == "check":
             sites, units, vendors = len(company.sites), len(company.units), len(company.externals)
             print(f"{company.company}: " + say(
-                f"지점 {sites}개, 서비스 {units}개, 외부 업체 {vendors}개. 돌 수 있습니다.",
-                f"{units} services at {sites} site(s), {vendors} outside vendor(s). It can run.",
+                f"사이트 {sites}개, 서비스 {units}개, 외부 업체 {vendors}개. 실행할 수 있습니다.",
+                f"{units} services at {sites} site(s), {vendors} outside vendor(s). Ready to run.",
             ))  # fmt: skip
             return 0
         if args.do == "compare":
@@ -184,7 +215,7 @@ def _run(argv: list[str], lang: Language | None) -> int:
             if args.do == "serve"
             else _play(args, company, scenario)
         )
-    except (CompanyError, OSError) as exc:
+    except (CompanyError, ActionRefused, OSError) as exc:
         print(exc, file=sys.stderr)
         return 2
 
@@ -208,12 +239,12 @@ def _build(args) -> int:
     if not draft.company["services"]:  # an empty company would only fail later, and say less
         print(
             say(
-                "고객의 요청이 들어올 서비스를 찾지 못했습니다. 매니페스트라면 Service도 함께 넣으세요. "
-                "부르는 쪽은 환경 변수나 인자에 적힌 Service 이름으로 찾습니다. "
-                "그래도 모르면 --front로 고객이 닿는 서비스를 적으세요",
-                "found no service that customers reach. With manifests, include the Services too: "
-                "a caller is known by the name of a Service in its environment or arguments. "
-                "If that is not enough, name the one customers reach with --front",
+                "고객 요청이 처음 들어오는 서비스를 찾지 못했습니다. 매니페스트를 쓴다면 Service도 함께 넣으세요. "
+                "호출 관계는 환경 변수나 인자에 적힌 Service 이름으로 찾습니다. "
+                "그래도 찾지 못하면 --front로 직접 지정하세요",
+                "found no service that customer requests enter through. With manifests, include the Services too: "
+                "calls are detected from Service names in environment variables or arguments. "
+                "If that is not enough, name the entry service with --front",
             ),
             file=sys.stderr,
         )
@@ -235,7 +266,7 @@ def _compare(args, company) -> int:
     )
     known = compare.learn(company, past, read) if past else compare.Known()
     if past:
-        print(say(f"배운 것 ({len(past)}건에서)", f"Learned from {len(past)}") + f": {known}")
+        print(say(f"보정한 값 ({len(past)}건 사용)", f"Calibrated on {len(past)}") + f": {known}")
     real = another_day(records)
     for title, metric, kinds in (
         (say("응답 시간", "Response time"), LATENCY, {k for k in compare.EVENTS if k != "errors"}),
@@ -246,15 +277,15 @@ def _compare(args, company) -> int:
             continue
         pairs = compare.predict(company, rows, known, read)
         only = say(
-            "장애가 난 서비스는 빼고, 번진 서비스만",
-            "without the service that broke, only where it spread",
+            "장애를 일으킨 서비스는 빼고 채점",
+            "the service that was broken is not scored",
         )
         print(f"\n{title} — {only}")
-        print(f"  {say('시뮬레이터     ', 'simulator    ')} {score(pairs, metric=metric)}")
+        print(f"  {say('시뮬레이터      ', 'simulator           ')} {score(pairs, metric=metric)}")
         again = [(r, real(r)) for r in rows if real(r)]
-        none = say("같은 장애를 두 번 낸 기록이 없음", "no incident was recorded twice")
+        none = say("같은 장애를 반복한 기록이 없음", "no incident was recorded twice")
         said = score(again, metric=metric) if again else none
-        print(f"  {say('다른 날의 현실 ', 'reality again')} {said}")
+        print(f"  {say('반복 실험(상한)', 'repeat run (ceiling)')} {said}")
         for kind in sorted({r.kind for r in rows}) if len({r.kind for r in rows}) > 1 else []:
             print(f"    {kind:6s} {score([p for p in pairs if p[0].kind == kind], metric=metric)}")
     return 0
@@ -262,7 +293,7 @@ def _compare(args, company) -> int:
 
 def _serve(args, company, scenario) -> int:
     live = Live(company, scenario, args.speed, dict(plug_in(x) for x in args.tool))
-    live.jump(seconds(args.start))
+    live.jump(args.start)
     with Served(live, args.port) as served:
         print(say("관제 화면   ", "control room ") + served.room)
         for face, url in served.urls.items():
@@ -279,7 +310,8 @@ def _play(args, company, scenario) -> int:
     if scenario is None:
         print(
             say(
-                "play에는 장면 파일이나 --draw가 필요합니다", "play needs a scenario file or --draw"
+                "play에는 시나리오 파일이나 --draw가 필요합니다",
+                "play needs a scenario file or --draw",
             ),
             file=sys.stderr,
         )
@@ -291,27 +323,46 @@ def _play(args, company, scenario) -> int:
     if call is None:
         print(
             say(
-                "아무도 알아채지 못했습니다: 알림도 문의도 없었습니다.",
-                "Nobody noticed: no alert, no complaint.",
+                "알림도 고객 문의도 없어 온콜 호출이 없었습니다.",
+                "Nobody was paged: no alert fired and no customer complained.",
             )
         )
         return 0
-    who = say("알림", "an alert") if call.by == "alert" else say("고객 문의", "customers")
-    called = say(f"당직자가 불려 옴 ({who})", f"Somebody is called ({who})")
-    print(f"{world.when(call.t):%H:%M}  {called}: {call.says}")
+    print(f"{world.when(call.t):%H:%M}  {call.says}")
     if args.act:
-        done = world.act(*args.act)
-        print(f"{world.now:%H:%M}  {company.say(done.unit)}: {done.operation} ({done.detail})")
+        operation, unit = args.act
+        if unit not in company.units:
+            raise CompanyError(
+                say(
+                    f"--act: '{unit}'가 없습니다 (서비스@사이트로 적으세요)",
+                    f"--act: there is no '{unit}' (write service@site)",
+                )
+            )
+        done = world.act(operation, unit)
+        print(f"{world.now:%H:%M}  {did(company, done, company.language)}")
     result = outcome(company, scenario, call.t, world)
     acted, nothing, best = (f"{x:,.0f}" for x in (result.acted, result.nothing, result.best))
     print("\n" + say(
-        f"실패한 고객 요청   이대로 {acted} · 손대지 않음 {nothing} · 바로 고쳤다면 {best}",
-        f"Customers' requests that failed   this way {acted} · untouched {nothing} · fixed at once {best}",
-    ))  # fmt: skip
+        f"실패한 고객 요청   이번 실행 {acted} · 조치 없음 {nothing}",
+        f"Failed customer requests   this run {acted} · no action {nothing}",
+    ), end="")  # fmt: skip
+    # nothing here takes away a cut cable: then there is no best action to be measured against
+    curable = scenario.cause and CURE.get(scenario.cause.what)
+    print(say(f" · 최선의 조치 {best}", f" · best action {best}") if curable else "")
     if result.fixed:
-        print(say("끝에는 고객 화면이 정상입니다.", "In the end customers are served again."))
+        print(
+            say(
+                "종료 시점에 고객 요청이 정상으로 돌아왔습니다.",
+                "Service was back to normal at the end.",
+            )
+        )
     else:
-        print(say("끝에는 고객 화면이 아직 아픕니다.", "In the end customers are still suffering."))
+        print(
+            say(
+                "종료 시점에도 고객 요청이 실패하고 있습니다.",
+                "Customer requests were still failing at the end.",
+            )
+        )
     return 0
 
 

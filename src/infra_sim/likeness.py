@@ -69,10 +69,10 @@ class Score:
     def __str__(self) -> str:
         found, false, within = (f"{a}/{b}" for a, b in (self.found, self.false, self.within2))
         return say(
-            f"{self.records:3d}건 · 닮은 정도 {self.skill:6.1%} · 나빠진 서비스 찾음 {found} · "
-            f"헛짚음 {false} · 크기 2배 안 {within} · 요청 수 오차 {self.rate_off:.1%}",
-            f"{self.records:3d} incidents · likeness {self.skill:6.1%} · services that got worse, found "
-            f"{found} · false alarms {false} · within 2x {within} · requests off by {self.rate_off:.1%}",
+            f"{self.records:3d}건 · 점수 {self.skill:6.1%} · 악화된 서비스 탐지 {found} · "
+            f"오탐 {false} · 오차 2배 이내 {within} · 요청 수 오차 {self.rate_off:.1%}",
+            f"{self.records:3d} incidents · score {self.skill:6.1%} · degraded services found "
+            f"{found} · false alarms {false} · within 2x {within} · request count off by {self.rate_off:.1%}",
         )
 
 

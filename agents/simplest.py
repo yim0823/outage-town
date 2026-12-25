@@ -1,7 +1,9 @@
 """The simplest thing on call: a page is out, so undo the newest release. Standard library only.
 
     python -m infra_sim serve companies/tidewell.yaml scenarios/bad-release.yaml --from 70m --speed 10
-    python agents/simplest.py            # in a second terminal; add 9400 after --port 9400
+    python agents/simplest.py            # in a second terminal
+
+If you started the simulator with --port 9400, add 9400 to the second command.
 
 It sees the company only through two tools, as an agent would. It is right when a bad release is the
 cause and wrong the rest of the time. Yours should beat it.
@@ -56,7 +58,7 @@ def main() -> None:
     call(f"{ARGOCD}/api/v1/applications/{name}/rollback", {"id": history[-2]["id"]})
     while call(f"{ALERTMANAGER}/api/v2/alerts"):
         time.sleep(2)
-    print("All alerts are off.")
+    print("All alerts resolved.")
 
 
 if __name__ == "__main__":

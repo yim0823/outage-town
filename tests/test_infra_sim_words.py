@@ -70,7 +70,7 @@ def test_every_event_is_told_in_both_languages():
         said, told = tell(marlow, e), tell(marlow, e, "en")
         assert KOREAN.search(said) and not KOREAN.search(told), told
     assert tell(marlow, Event(at="1m", what="crash", where="book@main", size=1), "en") == (
-        "Main Book info: 1 server died"
+        "Main Book info: 1 replica went down"
     )
 
 
@@ -239,11 +239,7 @@ def test_both_guides_say_the_same():
 
     assert keys(ko) == keys(en) and len(keys(en)) > 25
     assert _blocks(ko, "json") == _blocks(en, "json")
-    # the short way to start it is Korean, so the English one spells the command out
-    at = "python -m infra_sim serve companies/"
-    ko = ko.replace("python -m infra_sim serve companies/fernhill.yaml\n", f"{at}fernhill.yaml\n")
-    ko = ko.replace("python -m infra_sim serve companies/tidewell.yaml\n", f"{at}tidewell.yaml\n")
-    assert _blocks(ko, "bash") == _blocks(en, "bash")
+    assert _blocks(ko.replace("--lang ko", "--lang en"), "bash") == _blocks(en, "bash")
     said = re.sub(r"`[^`]*`|\[한국어\]", "", en)
     assert not KOREAN.search(said), KOREAN.findall(said)
 
@@ -264,6 +260,13 @@ def test_what_the_guide_shows_works(guide, tmp_path, capsys):
     drafted = Company(**yaml.safe_load(capsys.readouterr().out))
     assert drafted.services["shop"].calls == {"stock": pytest.approx(2, abs=0.01)}
     assert [r.kind for r in load_records(tmp_path / "records.json")] == ["delay"]
+    (tmp_path / "myshop.yaml").write_text(yaml.safe_dump(drafted.model_dump(mode="json")))
+    assert main(["compare", *(str(tmp_path / x) for x in ("myshop.yaml", "records.json"))]) == 0
+    capsys.readouterr()
+    (shown,) = (x for x in _blocks(text, "bash") if "--act" in x)
+    line = [re.sub(r"^.*(?=companies/)", f"{HOME}/", x) for x in shown.split()[3:]]
+    assert main(line) == 0
+    assert capsys.readouterr().out == _blocks(text, "text")[0]
     assert "--front" in text and "Service" in text
     # every kind of event it lists is one, and every one is listed
     listed = set(re.findall(r"`(\w+)`", "".join(re.findall(r"^\| `[^|]+\|", text, re.M))))

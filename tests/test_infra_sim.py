@@ -24,8 +24,9 @@ from infra_sim import (
     load_company,
     load_scenario,
 )
+from infra_sim.__main__ import main
 from infra_sim.live import Live, Served
-from infra_sim.scenario import josa, outcome, wait_for_call
+from infra_sim.scenario import Event, josa, outcome, wait_for_call
 from infra_sim.tools import Reply, Tools
 from infra_sim.words import speak
 from infra_sim.world import ActionRefused
@@ -79,7 +80,7 @@ def test_a_company_needs_nothing_but_its_sites_and_services():
         ({"services": {"a": {"name": "A"}}}, "rps"),
         (
             {"services": {"a": {"name": "A", "rps": 1}, "b": {"name": "B"}}},
-            "아무 요청도 가지 않습니다",
+            "요청이 전혀 들어오지 않습니다",
         ),
         ({"names": {"metrics": "{site}"}, "services": {
             "a": {"name": "A", "rps": 1, "calls": ["b"]}, "b": {"name": "B"}}}, "같은 이름"),
@@ -174,6 +175,48 @@ def test_a_front_that_another_front_calls_still_counts_its_own_customers():
     assert both == pytest.approx(only_web + only_api, rel=0.03)
 
 
+def test_an_expired_certificate_turns_customers_away(tidewell):
+    """At the front nobody calls it but customers: they must be the ones who notice."""
+    event = {"at": "10m", "what": "cert_expired", "where": "web@seoul", "lasts": "20m"}
+    world = World(tidewell, [Event(**event)]).run_until(1200)
+    assert world.value("web@seoul", "error_ratio") == pytest.approx(1)
+    assert world.value("booking@seoul", "request_rate") == 0
+    assert world.value("web@busan", "error_ratio") < 0.01
+    assert world.run_until(2400).value("web@seoul", "error_ratio") < 0.01
+
+
+@pytest.mark.parametrize("what", ["bad_deploy", "deploy", "ticket"])
+def test_what_does_not_end_by_itself_refuses_an_end(what, tidewell):
+    event = Event(at="10m", what=what, where="web@seoul", lasts="5m")
+    assert "lasts" in event.problem(tidewell)
+
+
+def test_a_typing_mistake_is_answered_in_words(tmp_path, capsys):
+    of, wrong = HOME / "companies" / "tidewell.yaml", tmp_path / "wrong.yaml"
+    company, text = str(of), of.read_text("utf-8")
+    wrong.write_text(text.replace("rps:", "rsp:", 1), "utf-8")
+    for line, said in (
+        (["check", str(wrong)], "rsp: 없는 키입니다"),
+        (["play", company, "--draw", "1", "--act", "restart", "web@seuol"], "'web@seuol'가 없습니다"),
+        (["play", company, "--draw", "1", "--act", "restrat", "web@seoul"], "restrat"),
+    ):  # fmt: skip
+        assert main([*line, "--lang", "ko"]) == 2
+        assert said in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        main(["serve", company, "--from", "70", "--lang", "ko"])
+    assert "45m" in capsys.readouterr().err
+
+
+def test_what_nothing_here_can_cure_has_no_best_action(tmp_path, capsys):
+    """More servers may help against a slow network, so doing nothing must not be called the best."""
+    path = str(HOME / "companies" / "tidewell.yaml")
+    for what, best in (("slow_network", False), ("bad_deploy", True)):
+        event = f"{{at: 20m, what: {what}, where: inventory@seoul}}"
+        (tmp_path / "day.yaml").write_text(f"scenario: t\nevents: [{event}]\n")
+        assert main(["play", path, str(tmp_path / "day.yaml"), "--lang", "ko"]) == 0
+        assert ("최선의 조치" in capsys.readouterr().out) is best
+
+
 def test_a_page_about_too_few_copies_says_since_when():
     few = {"name": "Few", "metric": "replicas_ready", "below": 3, "for_minutes": 2}
     wanted = {"name": "Wanted", "metric": "replicas_wanted", "below": 1, "for_minutes": 2}
@@ -189,7 +232,7 @@ def test_a_page_about_too_few_copies_says_since_when():
     assert f"{world.when(1200):%H:%M}쯤부터" in call.says
     world = World(company).run_until(600)
     world.act("stop", "web@hq")
-    assert "서버 수가 이상하다는" in wait_for_call(world).says
+    assert "레플리카 수 불일치" in wait_for_call(world).says
 
 
 def test_an_action_takes_time(tidewell):

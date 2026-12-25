@@ -13,8 +13,8 @@ sites:
   honam: {name: {ko: 호남, en: Honam}, code: hn, share: 0.3}
 
 services:
-  app-gateway: {name: {ko: 앱 관문, en: App gateway}, rps: 120, latency_ms: 12, replicas: 6, calls: {home: 0.6, cart: 0.3, order: 0.1}}
-  partner-gateway: {name: {ko: 제휴 관문, en: Partner gateway}, rps: 20, latency_ms: 15, calls: [order]}
+  app-gateway: {name: {ko: 앱 게이트웨이, en: App gateway}, rps: 120, latency_ms: 12, replicas: 6, calls: {home: 0.6, cart: 0.3, order: 0.1}}
+  partner-gateway: {name: {ko: 제휴 게이트웨이, en: Partner gateway}, rps: 20, latency_ms: 15, calls: [order]}
   home:      {name: {ko: 홈 화면, en: Home screen}, latency_ms: 35, calls: [catalog, recommend]}
   recommend: {name: {ko: 추천, en: Recommendations}, latency_ms: 70, calls: [catalog]}
   catalog:   {name: {ko: 상품정보, en: Catalog}, latency_ms: 20, replicas: 5, calls: [price]}

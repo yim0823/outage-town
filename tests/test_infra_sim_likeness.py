@@ -415,7 +415,9 @@ def test_manifests_say_who_calls_whom(tmp_path, capsys):
     assert "idle" not in services  # nobody calls it and it calls nobody
     (tmp_path / "all.yaml").write_text(MANIFESTS)
     assert main(["build", "--kubernetes", str(tmp_path / "all.yaml"), "--name", "Shop"]) == 0
-    (tmp_path / "shop.yaml").write_text(capsys.readouterr().out)
+    draft = capsys.readouterr().out
+    assert "이름을 보고 데이터베이스로 정함: redis-cart" in draft
+    (tmp_path / "shop.yaml").write_text(draft)
     assert main(["check", str(tmp_path / "shop.yaml")]) == 0
 
 
@@ -443,7 +445,7 @@ def test_the_command_line_compares_a_company_with_its_past(tmp_path, capsys):
     argv = ["compare", str(tmp_path / "shop.yaml"), str(tmp_path / "past.json"), "--learn"]
     assert main([*argv, "ads"]) == 0
     out = capsys.readouterr().out
-    assert "'delay': 200" in out and "2건" in out and "다른 날의 현실    2건" in out
+    assert "'delay': 200" in out and "2건" in out and "반복 실험(상한)   2건" in out
     assert main([*argv, "nobody"]) == 2
 
 

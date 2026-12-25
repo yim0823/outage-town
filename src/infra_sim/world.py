@@ -288,7 +288,7 @@ class World:
                 fail = 1 - (1 - fail) * (1 - late)
         # lighter questions are quicker by what they are on a good day; what is wrong hits them all
         seconds = min(patience, max(1e-6, answers.mean - lighter) + delay + loss * RESEND)
-        if any(who == called and self.t < until for who, until in self._certs):
+        if self._expired(called):
             fail, seconds = 1.0, delay + 0.005
             why = f"{name}: x509: certificate has expired or is not yet valid"
         for site, part, until in self._names:
@@ -314,6 +314,9 @@ class World:
             stall,
             why,
         )
+
+    def _expired(self, called: str) -> bool:
+        return any(who == called and self.t < until for who, until in self._certs)
 
     def _answer(self, unit: _Unit, own: float, var: float, stalls: float = 0.0, stall: float = 0.0):
         """What the unit's callers will see: its own time, and that of everything it waits for."""
@@ -394,11 +397,16 @@ class World:
             shed = max(0.0, line - longest) / DT
             unit.backlog = min(line, longest)
             full = 0.7 if unit.disk >= 1.0 else 0.0  # what writes, fails; what reads, goes on
+            ours = wish * unit.stay / load[u] if load[u] else 1.0
+            # customers turned away at the door; the services that call it find out in _call
+            refused = ours if unit.demand and self._expired(u) else 0.0
             busy = min(1.0, want / room) if room else 1.0
             step[u] = {
-                "wish": wish, "ours": wish * unit.stay / load[u] if load[u] else 1.0,
+                "wish": wish, "ours": ours, "refused": refused,
                 "own": own, "pause": pause, "room": room, "done": done, "shed": shed, "ready": ready,
-                "errors": min(1.0, 1 - (1 - flaw.errors - 0.0004 - 0.0016 * stray) * (1 - full)),
+                "errors": min(
+                    1.0, 1 - (1 - flaw.errors - 0.0004 - 0.0016 * stray) * (1 - full) * (1 - refused)
+                ),
                 "full": full, "busy": busy, "used": 1 - free * (1 - busy),
                 "stalls": stalls, "stall": stall, "eats": eats,
             }  # fmt: skip
@@ -531,6 +539,8 @@ class World:
         flaw = unit.flaw(t)
         if flaw.errors > 0.001:
             out.append((flaw.says, n * flaw.errors))
+        if s["refused"]:
+            out.append(("TLS handshake error: certificate has expired", n * s["refused"]))
         if s["full"]:
             out.append(("write failed: No space left on device", n * s["full"]))
         for c, lost in why.items():
@@ -639,7 +649,7 @@ class World:
                 (who, what, size, min(until, u.rolling[1]) if who == unit else until)
                 for who, what, size, until in self._hogs
             ]
-            detail = f"{u.wanted(t)} copies, one at a time"
+            detail = f"{u.wanted(t)} replicas, one at a time"
         elif operation == "rollback":
             now = u.releases[-1]
             # older than the first time this version ran: a second "go back" is not forward again
@@ -657,9 +667,9 @@ class World:
             more = math.ceil(max(was, 1) * 1.5) if replicas is None else replicas
             want = 0 if operation == "stop" else more
             if not 0 <= want <= u.spec.replicas * MOST:
-                raise ActionRefused(f"{unit} can have 0 to {u.spec.replicas * MOST} copies")
+                raise ActionRefused(f"{unit} can have 0 to {u.spec.replicas * MOST} replicas")
             u.copies.append((t + (GROW if want > was else 0), want))
-            undo, detail = {"copies": was}, f"{was} -> {want} copies"
+            undo, detail = {"copies": was}, f"{was} -> {want} replicas"
         else:
             raise ActionRefused(f"unknown operation {operation!r} (have: {', '.join(OPERATIONS)})")
         done = Action(t, operation, unit, detail, undo)

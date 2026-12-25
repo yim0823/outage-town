@@ -101,6 +101,11 @@ class Event(_Strict):
         def no(ko: str, en: str) -> str:
             return say(ko, en, company.language)
 
+        if self.lasts and self.what in ("bad_deploy", "deploy", "ticket"):
+            return no(
+                "lasts를 쓸 수 없습니다 (배포는 롤백할 때까지 그대로 남습니다)",
+                "lasts does not apply (a release stays until it is rolled back)",
+            )
         if self.what == "tool":
             if self.tool is None:
                 return no("어느 도구인지 tool에 적으세요", "say which one in tool")
@@ -117,18 +122,18 @@ class Event(_Strict):
         ):
             return None
         if self.what == "dns_down":
-            return no(f"'{self.where}'라는 지점이 없습니다", f"there is no site '{self.where}'")
+            return no(f"'{self.where}'라는 사이트가 없습니다", f"there is no site '{self.where}'")
         if self.what == "cert_expired" and self.where in company.externals:
             return None
         if self.where not in company.units:
             return no(
-                f"'{self.where}'가 없습니다 (서비스@지점으로 적으세요)",
+                f"'{self.where}'가 없습니다 (서비스@사이트로 적으세요)",
                 f"there is no '{self.where}' (write service@site)",
             )
         if self.what == "surge" and self.where not in company.fronts:
             return no(
-                f"'{self.where}'는 고객이 직접 부르는 서비스가 아닙니다",
-                f"customers do not reach '{self.where}' directly",
+                f"'{self.where}'는 고객 요청을 직접 받는 서비스가 아닙니다",
+                f"'{self.where}' does not take customer requests directly",
             )
         if self.what == "bad_deploy" and self.effect in ("connections", "queries"):
             if not any(database(company, c) for c, _ in company.calls(self.where)):
@@ -200,7 +205,7 @@ class Scenario(_Strict):
     def check(self, company: Company) -> Scenario:
         for i, e in enumerate(self.events, 1):
             if why := e.problem(company):
-                at = say(f"{i}번째 일({e.what})", f"event {i} ({e.what})", company.language)
+                at = say(f"{i}번째 이벤트({e.what})", f"event {i} ({e.what})", company.language)
                 raise CompanyError(f"{self.scenario}: {at}: {why}")
         return self
 
@@ -234,6 +239,8 @@ class Call:
     unit: str
     by: Literal["alert", "customers"]
     says: str
+    since: float = 0.0
+    metric: str = ""  # what the alert is about; nothing when customers called
 
 
 def wait_for_call(world: World, limit: float = 6 * 3600) -> Call | None:
@@ -251,22 +258,23 @@ def wait_for_call(world: World, limit: float = 6 * 3600) -> Call | None:
             at, name = world.when(since), world.company.say(first.unit)
             ko, en = _SAID[first.rule.metric]
             says = say(
-                f"{name}에 {at:%H:%M}쯤부터 {ko} 알림이 왔는데 원인이 뭐야?",
-                f"{name} has been alerting since about {at:%H:%M}: {en}. What is the cause?",
+                f"온콜 호출(알림): {name}, {at:%H:%M}쯤부터 {ko}",
+                f"On-call paged by an alert: {name}, {en} since about {at:%H:%M}",
                 world.company.language,
             )
-            return Call(world.t, first.unit, "alert", says)
+            return Call(world.t, first.unit, "alert", says, since, first.rule.metric)
         for u in fronts:
             bad = (world.value(u, "error_ratio") or 0) > 0.03
             hurt[u] = hurt[u] + DT if bad else 0.0
             if hurt[u] >= 600:
-                at, name = world.when(world.t - hurt[u]), world.company.say(u)
+                since = world.t - hurt[u]
+                at, name = world.when(since), world.company.say(u)
                 says = say(
-                    f"{josa(name, '이', '가')} {at:%H:%M}쯤부터 안 된다는 고객 문의가 오는데 원인이 뭐야?",
-                    f"Customers say {name} has not been working since about {at:%H:%M}. What is the cause?",
+                    f"온콜 호출(고객 문의): {name}, {at:%H:%M}쯤부터 요청 실패",
+                    f"On-call paged after customer complaints: {name}, failing since about {at:%H:%M}",
                     world.company.language,
                 )
-                return Call(world.t, u, "customers", says)
+                return Call(world.t, u, "customers", says, since)
     return None
 
 
@@ -278,15 +286,15 @@ def _since(world: World, unit: str, rule: AlertRule) -> float:
 
 
 _SAID = {
-    "request_rate": ("요청 수", "unusual request rate"),
-    "error_ratio": ("에러가 늘었다는", "more errors"),
-    "latency_p95_seconds": ("응답이 느리다는", "slow responses"),
-    "cpu_ratio": ("CPU가 높다는", "high CPU"),
-    "memory_ratio": ("메모리가 높다는", "high memory"),
-    "busy_worker_ratio": ("처리 여유가 없다는", "no room for more work"),
-    "disk_ratio": ("디스크가 찼다는", "disk nearly full"),
-    "replicas_ready": ("서버 수가 이상하다는", "wrong number of servers"),
-    "replicas_wanted": ("서버 수가 이상하다는", "wrong number of servers"),
+    "request_rate": ("요청 수 이상", "unusual request rate"),
+    "error_ratio": ("에러율 상승", "high error rate"),
+    "latency_p95_seconds": ("응답 지연", "slow responses"),
+    "cpu_ratio": ("CPU 사용률 높음", "high CPU usage"),
+    "memory_ratio": ("메모리 사용률 높음", "high memory usage"),
+    "busy_worker_ratio": ("워커 부족", "too few free workers"),
+    "disk_ratio": ("디스크 공간 부족", "low disk space"),
+    "replicas_ready": ("레플리카 수 불일치", "wrong number of replicas"),
+    "replicas_wanted": ("레플리카 수 불일치", "wrong number of replicas"),
 }
 
 
@@ -412,8 +420,8 @@ def draw_scenario(company: Company, seed: int, tries: int = 40) -> Scenario:
         if wait_for_call(world, limit=at * 60 + 3600) is not None:
             return drawn
     why = say(
-        f"{tries}번 뽑아도 고객이 느낄 만한 일이 없었습니다",
-        f"{tries} draws, and nothing a customer would notice",
+        f"{tries}번 시도했지만 고객에게 영향을 주는 시나리오가 나오지 않았습니다",
+        f"{tries} tries, and no scenario that affects customers",
         company.language,
     )
     raise CompanyError(f"{company.company}: {why}")
