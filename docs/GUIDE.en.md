@@ -364,17 +364,55 @@ succeeded. If your response times are averages rather than p90, add `--average`.
   "notes": {"size": 200}}]
 ```
 
-`kind` is one of `delay` (network latency), `loss` (packet loss), `cpu`, `mem`, `disk` (a resource hogged by another program), `slow` (a release that adds a fixed
-delay to every response), or `errors` (a release that makes requests fail). `notes.size` is how severe it was, in the same unit as `size` for that kind of
-[failure](#failure-types): milliseconds for `delay` and `slow`, and a fraction for `loss` and `errors`. In this example, latency rose by 200 ms. Service names
-must match those in the company file.
+`kind` is one of `delay` (network latency), `loss` (packet loss), `cpu`, `mem`, `disk` (a resource hogged by another program), `slow` (a release that adds
+a fixed delay to every response), `errors` (a release that makes requests fail), or `surge` (a [traffic surge](#scoring-a-traffic-surge)). Recordings of
+any other kind are not scored, and the output says how many were skipped. `notes.size` is how severe it was, in the same unit as `size` for that kind of
+[failure](#failure-types): milliseconds for `delay` and `slow`, and a fraction for `loss` and `errors`. In this example, latency rose by 200 ms. Service
+names must match those in the company file.
 
 With several recordings, you can calibrate on some and score on the rest. `--learn stock,payment` calibrates on the incidents in those two services and
-scores on the incidents in all others. If you do not know how severe an incident was, leave out `size` and let `--learn` estimate it.
-The size of `slow` and `errors` is not estimated, so you need to give it.
+scores on the incidents in all others. You can also give the `id` of a recording instead of a service. If you do not know how severe an incident was, leave
+out `size` and let `--learn` estimate it. The size of `slow` and `errors` is not estimated, so you need to give it.
 
 [LIKENESS.md](LIKENESS.md) (in Korean) has the results against public recordings of three sample apps, including the failures the simulator does
 not reproduce well yet.
+
+A score of 100% means every change was predicted exactly, 0% is no better than predicting no change, and anything worse is negative. A service counts as
+degraded when its response time is at least 1.5 times what it was, or when its fraction of successful requests drops by 1% or more. `false alarms 1/3`
+means that of the 3 services the simulator said would degrade, 1 barely changed in reality.
+
+### Scoring a traffic surge
+
+For a traffic surge, set `kind` to `surge` and `where` to the entry service, the one that takes customer requests directly (it has `rps` in the company
+file). If you know how many times traffic rose, put it in `notes.size`. Otherwise it is calculated from that service's `request_rate` in `before` and
+`during`. These numbers are made up too.
+
+```json
+[{"id": "sale-1", "kind": "surge", "where": "shop",
+  "before": {"shop":  {"latency": 0.12, "request_rate": 48, "ok": 0.999},
+             "stock": {"latency": 0.03, "request_rate": 95, "ok": 0.999}},
+  "during": {"shop":  {"latency": 1.90, "request_rate": 140, "ok": 0.71},
+             "stock": {"latency": 0.60, "request_rate": 260, "ok": 0.82}}}]
+```
+
+Keep the following in mind when scoring a surge.
+
+- **The entry service is scored too.** No service is broken, so response time and the fraction of successful requests are scored for every service. The
+  request count of the `where` service is not scored, because it is the input.
+- **If the surge was big enough to bring a service down, always set `notes.size`.** Customers leave when their requests fail, so the request count drops
+  and can look the same as in a smaller surge. When that is possible, the output lists every size that fits, and the smallest is used.
+- **If there are several entry services, name one in `where`.** The request counts of the others that also got busier are used as input too. The exception
+  is an entry service that other services also call: there is no telling why its requests rose, so they are scored instead.
+- **Capacity decides the result.** `build --seen` assumes each service can handle twice the peak traffic in your metrics and sets `headroom` accordingly.
+  Because it sets `rps` to the average, `headroom` can come out above 2. If a load test gave you the maximum throughput, divide it by the requests per
+  second the service receives (`rps` for an entry service) and use that.
+- **If you don't know the capacity, calibrate on a past surge.** Give the `id` of the recording, as in `--learn sale-1`. The recording you calibrate on is
+  not scored, so you need at least one more surge to get a score. The `capacity` in the output is a multiplier applied to the capacity of every service,
+  and it is only used for surges. If it is below 1, the company file overstates capacity, so check its `rps` and `headroom`.
+- **For `during`, use metrics from about 10 minutes into the surge.** The simulator is compared at that same point. It does not model autoscaling, so if
+  replicas were added earlier, use the metrics from just before the scale-out.
+- **If a surge caused no trouble, look at the false alarms instead of the score.** With almost no change to compare, the score means nothing.
+- **Expect lower scores near the capacity limit.** There, a small error in capacity or traffic decides whether a service copes or collapses.
 
 ## Good to know
 

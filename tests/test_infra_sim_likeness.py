@@ -17,8 +17,8 @@ from infra_sim import Company, CompanyError, Scenario, World, draw_scenario, loa
 from infra_sim.__main__ import main
 from infra_sim.answers import Answers, Part
 from infra_sim.build import from_kubernetes, from_seen
-from infra_sim.compare import Known, Reader, learn, predict, read_off
-from infra_sim.likeness import LATENCY, OK, RATE, Record, another_day, nothing, score
+from infra_sim.compare import Known, Reader, learn, predict, read_off, sizes
+from infra_sim.likeness import LATENCY, OK, RATE, SURGE, Record, another_day, nothing, score
 from infra_sim.live import Live, Served, tell
 from infra_sim.scenario import CURE, wait_for_call
 from infra_sim.tools import plug_in
@@ -242,8 +242,11 @@ def test_reality_is_scored_by_its_other_days_and_not_by_itself():
     assert said(rows[3]) == {}
 
 
-def reality(company: Company, event: dict, n: int, kind: str, notes: dict | None = None) -> Record:
+def reality(
+    company: Company, event: dict, n: int, kind: str, notes: dict | None = None, hour: int = 9
+) -> Record:
     """Somebody else's shop, as a monitoring tool would have seen it break."""
+    company = company.model_copy(update={"starts": company.starts.replace(hour=hour)})
     calm = World(company).run_until(1800)
     hurt = after(company, 30, **event)
 
@@ -303,6 +306,163 @@ def test_failures_are_scored_too_when_the_record_says_how_many():
     assert got.skill > 0.9 and got.found == (2, 2)
 
 
+# ── more customers than it can take ──
+
+
+def busy(room: float = 1.6, app: float | None = None, **times) -> Company:
+    """``api`` is the narrow place: what it can take ÷ the busiest hour. ``app``: a second front door, with its customers a second."""
+    ms, rest = {**TIMES, **times}, {"timeout_ms": 3000, "headroom": 8}
+    more = {"app": {"rps": app, "latency_ms": 5, "calls": ["api"], **rest}} if app else {}
+    return shop(
+        web={"rps": 40, "latency_ms": ms["web"], "calls": ["api", "ads"], **rest},
+        **more,
+        api={"latency_ms": ms["api"], "calls": {"db": 3}, **rest, "headroom": room},
+        ads={"latency_ms": ms["ads"], **rest},
+        db={"latency_ms": ms["db"], **rest},
+    )
+
+
+def surge(company: Company, times: float, n: int = 1, **how) -> Record:
+    return reality(company, dict(what="surge", where="web@one", size=times), n, SURGE, **how)
+
+
+def test_a_surge_is_scored_at_the_front_door_too_and_how_many_came_is_not():
+    file = busy(web=1, api=1, ads=1, db=1)  # no times in it, but how much each can take
+    for times in (3, 5):
+        r = surge(busy(), times)
+        assert r.changes["web", OK] < math.log(0.6)  # it did hurt
+        ((_, said),) = pairs = predict(file, [r], Known(), Reader())
+        assert ("web", RATE) not in said and ("api", RATE) in said
+        for metric in (LATENCY, OK):
+            got = score(pairs, metric=metric)
+            assert got.skill > 0.9 and got.found == (2, 2) and got.false[0] == 0  # web and api
+        assert score(pairs).rate_off < 0.05
+
+
+def test_the_size_of_a_surge_may_be_told_instead():
+    r = surge(busy(), 4, notes={"size": 4})
+    for s in ("before", "during"):
+        del getattr(r, s)["web"][RATE]
+    assert score(predict(busy(), [r], Known(), Reader()), metric=OK).skill > 0.85
+
+
+def test_the_same_crowd_is_too_much_at_the_busiest_hour_and_not_at_night():
+    noon, night = surge(busy(), 2.4, 1, hour=13), surge(busy(), 2.4, 2, hour=2)
+    assert noon.changes["web", LATENCY] > 1 > 0.1 > night.changes["web", LATENCY]
+    pairs = predict(busy(), [noon, night], Known(), Reader())
+    assert score(pairs[:1]).found == (2, 2) and score(pairs[:1]).skill > 0.8
+    assert score(pairs[1:]).false == (0, 0)  # the file says what it can take, not that quiet hour
+
+
+def test_a_crowd_at_two_front_doors_is_told_at_both():
+    company = busy(app=40)
+    scenario = Scenario(
+        scenario="t",
+        events=[{"at": "20m", "what": "surge", "where": f"{x}@one", "size": 3} for x in ("web", "app")],
+    )  # fmt: skip
+    r = surge(company, 3)
+    both = scenario.world(company).run_until(1800)
+    for u in both.units:
+        r.during[u.split("@")[0]] = {
+            LATENCY: read_off(both, u), RATE: both.value(u, RATE), OK: 1 - both.value(u, "error_ratio"),
+        }  # fmt: skip
+    ((_, said),) = pairs = predict(company, [r], Known(), Reader())
+    assert not {("web", RATE), ("app", RATE)} & set(said)
+    assert score(pairs, metric=OK).skill > 0.9
+
+
+def test_it_learns_from_one_surge_how_much_the_company_can_take():
+    file = busy(room=3.2)  # it thinks it can take twice what it can
+    past, later = surge(busy(), 3, 1), surge(busy(), 5, 2)
+    assert score(predict(file, [later], Known(), Reader()), metric=OK).skill < 0.7
+    known = learn(file, [past], Reader())
+    assert known.company["capacity"] == 0.5
+    assert score(predict(file, [later], known, Reader()), metric=OK).skill > 0.9
+    assert learn(busy(), [past], Reader()).company["capacity"] == 1.0  # a file that is right stays
+
+
+def test_nothing_answered_at_all_is_counted_and_not_left_out():
+    r = record(1, a=2.0)
+    r.before["a"][OK], r.during["a"][OK] = 1.0, 0.0
+    assert r.changes["a", OK] == pytest.approx(math.log(1e-3))
+
+
+def test_a_surge_is_the_same_again_only_when_as_many_came():
+    rows = [surge(busy(), x, n) for n, x in enumerate((3, 3.2, 6))]
+    said = another_day(rows)
+    assert said(rows[0]) == pytest.approx(rows[1].changes) and said(rows[2]) == {}
+    for r, size in zip(rows, (3, 3.1, 6), strict=True):  # nobody counted, but somebody knows
+        r.notes["size"] = size
+        del r.before["web"][RATE]
+    assert said(rows[0]) and said(rows[2]) == {}
+    del rows[0].notes["size"]
+    assert said(rows[0]) == {} == said(rows[1])
+
+
+def test_a_surge_nobody_can_reproduce_says_why():
+    flat = surge(busy(), 1.0)
+    with pytest.raises(CompanyError, match="request_rate.*notes.size"):
+        predict(busy(), [flat], Known(), Reader())
+    with pytest.raises(CompanyError, match="고객 요청을 직접 받는 서비스가 아닙니다"):
+        predict(busy(), [Record(**{**vars(flat), "where": "api"})], Known(), Reader())
+
+
+def chain(**more) -> Company:
+    """The database is the narrow place, and who gets no answer asks again: it breaks all at once."""
+    rest = {"retries": 1, "headroom": 6}
+    return shop(
+        web={"rps": 40, "latency_ms": 9, "calls": ["api"], **rest},
+        api={"latency_ms": 25, "calls": {"db": 3}, **rest},
+        db={"latency_ms": 6, **rest, "headroom": 2.0, **more},
+    )
+
+
+def test_one_count_may_be_a_small_crowd_or_a_large_one_that_left_and_both_are_said():
+    broke = surge(chain(), 3)
+    assert broke.changes["web", RATE] < math.log(2.1) and broke.changes["web", OK] < math.log(0.1)
+    small, large = sizes(chain(), broke, Known(), Reader())
+    assert math.log(small) == pytest.approx(broke.changes["web", RATE], abs=0.03)
+    assert large == pytest.approx(3, rel=0.08)
+    told = surge(chain(), 3, notes={"size": 3})
+    assert sizes(chain(), told, Known(), Reader()) == [3]
+    assert score(predict(chain(), [told], Known(), Reader()), metric=OK).skill > 0.95
+    fine = surge(chain(), 1.5)
+    assert sizes(chain(), fine, Known(), Reader()) == pytest.approx([1.5], rel=0.05)
+    # when it learns it may see what came of it: a file that is right is not made to fit
+    assert learn(chain(), [broke], Reader()).company["capacity"] == 1.0
+
+
+def test_a_surge_that_did_no_harm_teaches_nothing_whatever_its_noise():
+    for n in range(4):
+        r = surge(busy(), 1.4, n)
+        for i, row in enumerate(r.during.values()):
+            row[LATENCY] *= 1 + 0.03 * math.sin(7 * n + i)
+        assert learn(busy(), [r], Reader()).company["capacity"] == 1.0
+
+
+def test_what_a_surge_taught_is_not_used_on_other_failures():
+    real, file = busy(), busy()
+    file.services["web"].rps = 80  # twice too many: so it can take half of what the file says
+    known = learn(file, [surge(real, 3)], Reader())
+    assert known.company["capacity"] == 0.5
+    slow = reality(real, dict(what="slow_network", where="db@one", size=300), 2, "delay")
+    slow.notes["size"] = 300
+    assert score(predict(file, [slow], known, Reader())) == score(
+        predict(file, [slow], Known(), Reader())
+    )
+
+
+def test_a_front_door_that_others_call_is_scored_and_not_told():
+    """Its requests rose because web's did. Told that, a file with that call wrong would still be right."""
+    rest = {"timeout_ms": 3000, "headroom": 8}
+    company = shop(
+        web={"rps": 40, "latency_ms": 9, "calls": ["app"], **rest},
+        app={"rps": 5, "latency_ms": 9, **rest},
+    )
+    ((_, said),) = predict(company, [surge(company, 3)], Known(), Reader())
+    assert ("web", RATE) not in said and said["app", RATE] == pytest.approx(math.log(2.8), abs=0.1)
+
+
 # ── a file nobody wrote ──
 
 
@@ -335,6 +495,8 @@ def test_a_company_is_drawn_from_its_traces_and_ordinary_numbers():
     assert drawn.services["batch"].per_request == pytest.approx({"api": 5}, rel=0.6)
     assert drawn.services["api"].per_request == pytest.approx({"db": 3}, rel=0.05)
     assert "ghost" in draft.yaml()
+    web = drawn.services["web"]  # its rps is an average; what it can take is not
+    assert web.rps * web.headroom == pytest.approx(40 * 2, rel=0.15)
     # and it breaks as the one it was drawn from does
     event = dict(what="bad_deploy", effect="pause", where="db@one", size=200)
     a, b = after(truth, **event), after(drawn, **event)
@@ -449,6 +611,24 @@ def test_the_command_line_compares_a_company_with_its_past(tmp_path, capsys):
     assert main([*argv, "nobody"]) == 2
 
 
+def test_surges_all_come_in_at_one_door_so_they_are_picked_by_their_id(tmp_path, capsys):
+    rows = [vars(surge(busy(), x, n)) for n, x in enumerate((3, 4))]
+    rows.append({**rows[0], "id": "r9", "kind": "disk_fills"})
+    (tmp_path / "past.json").write_text(json.dumps(rows))
+    text = json.dumps(busy().model_dump(mode="json", exclude_none=True))
+    (tmp_path / "shop.yaml").write_text(text)
+    argv = ["compare", str(tmp_path / "shop.yaml"), str(tmp_path / "past.json"), "--learn", "r0"]
+    assert main(argv) == 0
+    out, err = capsys.readouterr()
+    assert "'capacity': 1.0" in out and "1건 사용" in out
+    assert (
+        out.count("고객 요청을 받는 서비스도 채점") == 2
+        and "응답 시간" in out
+        and "요청 성공" in out
+    )
+    assert "뺀 기록 1건: disk_fills" in err
+
+
 @pytest.mark.parametrize("name", ["boutique", "sockshop"])
 def test_the_two_public_shops_run(name):
     world = World(load_company(HOME / "likeness" / f"{name}.yaml")).run_until(1800)
@@ -491,3 +671,31 @@ def test_a_tool_that_cannot_be_plugged_in_says_why(text, tmp_path):
     (empty := tmp_path / "empty.py").write_text("x = 1\n")
     with pytest.raises(CompanyError, match="--tool"):
         plug_in(text.format(empty=empty))
+
+
+def test_a_record_that_cannot_be_used_is_left_out_with_the_reason_and_the_others_scored(
+    tmp_path, capsys
+):
+    def run(*rows):
+        (tmp_path / "past.json").write_text(json.dumps(rows))
+        code = main(["compare", str(tmp_path / "shop.yaml"), str(tmp_path / "past.json")])
+        return code, *capsys.readouterr()
+
+    company = json.dumps(busy().model_dump(mode="json", exclude_none=True))
+    (tmp_path / "shop.yaml").write_text(company)
+    good, flat = vars(surge(busy(), 3, 1)), vars(surge(busy(), 1.05, 2))
+    code, out, err = run(good, flat)
+    assert code == 0 and out.count("1건 · ") == 2 and "뺀 기록 r2" in err and "10% 넘게" in err
+    for size in ("3배", 0, True):
+        code, out, err = run({**good, "notes": {"size": size}})
+        assert (
+            code == 2 and not out and "뺀 기록 r1: notes.size" in err and "채점할 기록이 없" in err
+        )
+    bare = {s: {**row, LATENCY: None, OK: None} for s, row in good["before"].items()}
+    code, out, err = run({**good, "before": bare, "notes": None})
+    assert code == 2 and not out and "지표(latency, ok)가 없는 기록 1건: r1" in err
+    (tmp_path / "shop.yaml").write_text(
+        json.dumps(chain().model_dump(mode="json", exclude_none=True))
+    )
+    code, out, err = run(vars(surge(chain(), 3, 1)))
+    assert code == 0 and "r1 (1.9 / 2.8)" in err and "notes.size" in err

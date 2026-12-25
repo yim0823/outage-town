@@ -22,6 +22,7 @@ from pathlib import Path
 from infra_sim.words import say
 
 LATENCY, RATE, OK = "latency", "request_rate", "ok"  # ok: the part of its requests it answered
+SURGE = "surge"  # the one kind that is done to no service: more customers came
 # (which way is worse, what somebody looking at the graph sees, what nobody would call a change):
 # half again as slow, one request in a hundred failing
 FELT = {LATENCY: (1, math.log(1.5), math.log(1.2)), OK: (-1, 0.01, 0.003)}
@@ -46,13 +47,45 @@ class Record:
         for s, row in self.before.items():
             for m, a in row.items():
                 b = self.during.get(s, {}).get(m)
+                if b is not None and m == OK:
+                    b = max(b, 1e-3)  # nothing answered at all is the worst there is, not no record
                 if b is not None and a > 0 and b > 0:
                     out[s, m] = math.log(b / a)
         return out
 
+    def struck(self, service: str) -> bool:
+        """Something was done to it. A surge breaks nobody: how its front door took it counts too."""
+        return service == self.where and self.kind != SURGE
+
+    def again(self, other: Record) -> bool:
+        """The same failure on another day. Two surges are the same only when as many came."""
+        if self.id == other.id or (self.kind, self.where) != (other.kind, other.where):
+            return False
+        if self.kind != SURGE:
+            return True
+        for a, b in (
+            [r.notes.get("size") for r in (self, other)],
+            [math.exp(r.changes.get((r._door, RATE), -math.inf)) for r in (self, other)],
+        ):
+            if a and b:
+                return abs(math.log(a / b)) < math.log(1.1)
+        return False  # nobody knows
+
+    @property
+    def _door(self) -> str:
+        """``where``, as the numbers call it: ``web@one`` may be plain ``web`` there."""
+        return self.where if self.where in self.before else self.where.split("@")[0]
+
 
 def load_records(path: str | Path) -> list[Record]:
-    return [Record(**r) for r in json.loads(Path(path).read_text(encoding="utf-8"))]
+    out = [Record(**r) for r in json.loads(Path(path).read_text(encoding="utf-8"))]
+    for r in out:  # null: not measured
+        r.notes = r.notes or {}
+        for side in (r.before, r.during):
+            side.update(
+                {s: {m: x for m, x in row.items() if x is not None} for s, row in side.items()}
+            )
+    return out
 
 
 @dataclass
@@ -64,7 +97,9 @@ class Score:
     found: tuple[int, int]  # services that really got worse: (it also said so, all of them)
     false: tuple[int, int]  # services it said got worse: (they did not, all of them)
     within2: tuple[int, int]  # of those that really did: (within a factor of two, all of them)
-    rate_off: float  # request counts: how far off, as a part of the count (0.05 = 5%)
+    # request counts: how far off, as a part of the count (0.05 = 5%): the one before, or in a surge
+    # the one during, or else three times the requests would be three times the error
+    rate_off: float
 
     def __str__(self) -> str:
         found, false, within = (f"{a}/{b}" for a, b in (self.found, self.false, self.within2))
@@ -87,11 +122,12 @@ def score(
     for record, said in pairs:
         n += 1
         for (s, m), real in record.changes.items():
-            if (s, m) not in said or (struck is not None and (s == record.where) != struck):
+            if (s, m) not in said or (struck is not None and record.struck(s) != struck):
                 continue
             guess = said[s, m]
             if m == RATE:
-                rates.append(abs(math.exp(guess) - math.exp(real)))
+                off_by = abs(math.exp(guess) - math.exp(real))
+                rates.append(off_by / math.exp(real) if record.kind == SURGE else off_by)
                 continue
             if m != metric:
                 continue
@@ -128,11 +164,7 @@ def another_day(records: list[Record]) -> Callable[[Record], Changes]:
     """What the same failure on the same service did the other times: the best there is to ask for."""
 
     def said(record: Record) -> Changes:
-        others = [
-            r.changes
-            for r in records
-            if (r.kind, r.where) == (record.kind, record.where) and r.id != record.id
-        ]
+        others = [r.changes for r in records if record.again(r)]
         return {
             k: statistics.median(o[k] for o in others if k in o)
             for k in record.changes

@@ -5,6 +5,9 @@
     python -m infra_sim build --seen seen.json --name PetShop > petshop.yaml
     python -m infra_sim compare petshop.yaml records.json --average
 
+python petshop.py <dataset/temporal_traffic1> <seen.json> <records.json> --surges takes the days
+on which nothing broke and only the traffic rose.
+
 ``seen.json``: the tracing map and two ordinary days — nothing that broke. ``records.json``: the
 injected failures. How big a failure was at the service it was done to is part of the question (their
 command says "a delay of 500", not on which requests); how the others took it is the answer.
@@ -36,10 +39,14 @@ def read(path: Path) -> tuple[list[float], dict[str, dict[str, list[float | None
     return [float(r[0]) for r in body], out
 
 
-def main(folder: Path, seen: Path, records: Path) -> None:
+def _calls(folder: Path) -> list[tuple[str, str]]:
     with open(folder / "graph.csv", encoding="utf-8") as f:
         head, *rows = csv.reader(f)
-    calls = [(r[0], head[j]) for r in rows for j in range(1, len(r)) if float(r[j] or 0) > 0]
+    return [(r[0], head[j]) for r in rows for j in range(1, len(r)) if float(r[j] or 0) > 0]
+
+
+def main(folder: Path, seen: Path, records: Path) -> None:
+    calls = _calls(folder)
     _, usual = read(folder / "noissue" / "metrics.csv")
     seen.write_text(json.dumps({"calls": calls, "numbers": usual, "per": MINUTES5}))
 
@@ -80,6 +87,40 @@ def main(folder: Path, seen: Path, records: Path) -> None:
     print(f"{len(usual)} services, {len(calls)} calls between them, {len(out)} incidents")
 
 
+def surges(folder: Path, seen: Path, records: Path) -> None:
+    """Days on which nothing broke and the requests rose two and a half times all the same. The first
+    day is what the company is made from; each day after it is a surge: its busiest half hour, and
+    the quietest half hour of the six hours before."""
+    _, usual = read(folder / "noissue" / "metrics.csv")
+    day, half = 288, 6  # in fives of minutes
+    calls = _calls(folder)
+    first = {s: {m: v[:day] for m, v in row.items()} for s, row in usual.items()}
+    seen.write_text(json.dumps({"calls": calls, "numbers": first, "per": MINUTES5}))
+    front = [x or 0.0 for x in usual["PetSite"]["request_rate"]]
+    out = []
+
+    def busy(i: int) -> float:
+        return sum(front[i : i + half])
+
+    def over(i: int) -> dict[str, dict[str, float]]:
+        on = [i <= j < i + half for j in range(len(front))]
+        return {s: _over(row, on) for s, row in usual.items()}
+
+    for start in range(day, len(front) - day // 2, day):
+        top = max(range(start, min(start + day, len(front) - half)), key=busy)
+        low = min(range(top - 72, top - half), key=busy)
+        before, during = over(low), over(top)
+        kept = [s for s in usual if before[s].get("request_rate", 0) * MINUTES5 >= FEWEST / 2]
+        out.append({
+            "id": f"day-{start // day + 1}", "kind": "surge", "where": "PetSite", "source": "PetShop",
+            "before": {s: before[s] for s in kept}, "during": {s: during[s] for s in kept},
+        })  # fmt: skip
+        print(
+            f"{out[-1]['id']}: {busy(top) / busy(low):.1f} times the requests, {len(kept)} services"
+        )
+    records.write_text(json.dumps(out, ensure_ascii=False))
+
+
 def _over(row: dict[str, list[float | None]], when: list[bool]) -> dict[str, float]:
     """Averages over the marked five minutes, busy ones counting for more; requests per second."""
     n = [x or 0.0 for x in row.get("request_rate", [])]
@@ -98,4 +139,5 @@ def _over(row: dict[str, list[float | None]], when: list[bool]) -> dict[str, flo
 
 
 if __name__ == "__main__":
-    main(*(Path(a) for a in sys.argv[1:4]))
+    todo = surges if "--surges" in sys.argv else main
+    todo(*(Path(a) for a in sys.argv[1:] if a != "--surges"))

@@ -10,7 +10,7 @@ from pathlib import Path
 
 from infra_sim import build, compare
 from infra_sim.company import CompanyError, load_company
-from infra_sim.likeness import LATENCY, OK, another_day, load_records, score
+from infra_sim.likeness import LATENCY, OK, SURGE, another_day, load_records, score
 from infra_sim.live import Live, Served, did, tell
 from infra_sim.scenario import (
     CURE,
@@ -178,8 +178,8 @@ def _run(argv: list[str], lang: Language | None) -> int:
         default="",
         metavar=say("서비스,…", "SERVICE,…"),
         help=say(
-            "이 서비스들의 장애로 보정하고, 나머지 장애로 점수를 냅니다",
-            "calibrate on these services' incidents, score on the rest",
+            "이 서비스들의 장애로 보정하고, 나머지 장애로 점수를 냅니다 (기록의 id도 가능)",
+            "calibrate on these services' incidents, score on the rest (ids of recordings work too)",
         ),
     )
     p.add_argument(
@@ -256,39 +256,90 @@ def _build(args) -> int:
 def _compare(args, company) -> int:
     records, read = load_records(args.records), compare.Reader(None if args.average else 0.9)
     from_ = {x for x in args.learn.split(",") if x}
-    if unknown := from_ - {r.where for r in records}:
-        why = say("기록에 없는 서비스입니다", "not in the recordings")
+    if unknown := from_ - {r.where for r in records} - {r.id for r in records}:
+        why = say("기록에 없는 서비스나 id입니다", "not in the recordings")
         print(f"{why}: {', '.join(sorted(unknown))}", file=sys.stderr)
         return 2
     past, new = (
-        [r for r in records if r.where in from_],
-        [r for r in records if r.where not in from_],
+        [r for r in records if from_ & {r.where, r.id}],
+        [r for r in records if not from_ & {r.where, r.id}],
     )
+    if odd := [r for r in records if r.kind not in compare.EVENTS]:
+        why = say(
+            f"채점할 수 없는 종류라 뺀 기록 {len(odd)}건",
+            f"{len(odd)} skipped, of a kind that cannot be scored",
+        )
+        print(f"{why}: {', '.join(sorted({r.kind for r in odd}))}", file=sys.stderr)
+    out = {r.id for r in odd}
+    for r in records:
+        if r.id not in out and (why := compare.unusable(company, r)):
+            print(f"{say('뺀 기록', 'skipped')} {r.id}: {why}", file=sys.stderr)
+            out.add(r.id)
+    past, new = ([r for r in x if r.id not in out] for x in (past, new))
     known = compare.learn(company, past, read) if past else compare.Known()
     if past:
         print(say(f"보정한 값 ({len(past)}건 사용)", f"Calibrated on {len(past)}") + f": {known}")
-    real = another_day(records)
+    real, every = another_day(records), compare.predict(company, new, known, read)
+    twice = {r.id: compare.sizes(company, r, known, read) for r in new if r.kind == SURGE}
+    if twice := {i: x for i, x in twice.items() if len(x) > 1}:
+        rows = [f"{i} ({' / '.join(f'{n:.1f}' for n in x)})" for i, x in twice.items()]
+        why = say(
+            "요청 수만으로는 몇 배였는지 정할 수 없는 급증 (서비스가 무너지면 고객이 떠나 요청 수가 줄어듭니다). "
+            "가장 작은 값으로 계산했으니, 실제 크기를 알면 notes.size에 적으세요",
+            "Surges whose size the request count alone does not settle (when a service breaks down, customers "
+            "leave and the count drops). The smallest was used. If you know the real size, write it in notes.size",
+        )
+        print(f"{why}: {', '.join(rows)}", file=sys.stderr)
+    scored = set()
     for title, metric, kinds in (
         (say("응답 시간", "Response time"), LATENCY, {k for k in compare.EVENTS if k != "errors"}),
-        (say("요청 성공", "Requests answered"), OK, {"errors"}),
+        (say("요청 성공", "Requests answered"), OK, {"errors", SURGE}),
     ):
-        rows = [r for r in new if r.kind in kinds]
-        if not rows:
+        pairs = [
+            (r, x) for r, x in every if r.kind in kinds and any(m == metric for _, m in r.changes)
+        ]
+        if not pairs:
             continue
-        pairs = compare.predict(company, rows, known, read)
+        rows = [r for r, _ in pairs]
+        scored |= {r.id for r in rows}
         only = say(
             "장애를 일으킨 서비스는 빼고 채점",
             "the service that was broken is not scored",
         )
+        if any(r.kind == SURGE for r in rows):
+            only += say(
+                " (surge는 고객 요청을 받는 서비스도 채점)",
+                " (for a surge, the entry service is scored too)",
+            )
         print(f"\n{title} — {only}")
         print(f"  {say('시뮬레이터      ', 'simulator           ')} {score(pairs, metric=metric)}")
-        again = [(r, real(r)) for r in rows if real(r)]
+        # what the simulator was told, the ceiling is not scored on either
+        again = [
+            (r, {k: v for k, v in real(r).items() if r.kind != SURGE or k in x})
+            for r, x in pairs
+            if real(r)
+        ]
         none = say("같은 장애를 반복한 기록이 없음", "no incident was recorded twice")
         said = score(again, metric=metric) if again else none
         print(f"  {say('반복 실험(상한)', 'repeat run (ceiling)')} {said}")
         for kind in sorted({r.kind for r in rows}) if len({r.kind for r in rows}) > 1 else []:
             print(f"    {kind:6s} {score([p for p in pairs if p[0].kind == kind], metric=metric)}")
-    return 0
+    if left := [r.id for r in new if r.id not in scored]:
+        why = say(
+            f"before와 during에 채점할 지표(latency, ok)가 없는 기록 {len(left)}건",
+            f"{len(left)} without a metric to score (latency, ok) in both before and during",
+        )
+        print(f"{why}: {', '.join(left)}", file=sys.stderr)
+    if scored:
+        return 0
+    print(
+        say(
+            "채점할 기록이 없습니다. 보정에 쓴 기록과 뺀 기록은 채점하지 않습니다",
+            "Nothing left to score. Recordings that were calibrated on or skipped are not scored",
+        ),
+        file=sys.stderr,
+    )
+    return 0 if past else 2
 
 
 def _serve(args, company, scenario) -> int:

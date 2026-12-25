@@ -130,6 +130,7 @@ class _Unit:
         self.answers = Answers([Part(1.0, 0.001, 0.0)])
         self.seen: dict[str, _Seen] = {}
         self.below = 0.0  # seconds a request waits for the services it calls
+        self.peak = 0.0  # requests a second at the busiest hour, when all is well
         self.workers = 1.0
         self.usual = 1.0  # its own work ÷ the whole time a request holds a worker, on a good day
         self.asks = 1.0  # times the usual number of questions to its databases
@@ -245,6 +246,7 @@ class World:
             hold = hold if unit.spec.blocking else own
             unit.usual = own / hold
             unit.workers = max(load[u] * hold * unit.spec.headroom / unit.spec.replicas, 1e-6)
+            unit.peak = load[u]
 
     # ── what one service is to another ──
 
@@ -346,7 +348,7 @@ class World:
     def _is_database(self, called: str) -> bool:
         return called in self.units and self.units[called].database
 
-    def _crowd(self, t: float) -> float:
+    def crowd(self, t: float) -> float:
         """The day's shape: 1 at the busiest hour, about a third of it twelve hours away."""
         at = self.when(t)
         hour = at.hour + at.minute / 60 + at.second / 3600
@@ -365,7 +367,7 @@ class World:
 
         load = dict.fromkeys(self.units, 0.0)
         step: dict[str, dict[str, float]] = {}
-        crowd, unserved = self._crowd(t), 0.0
+        crowd, unserved = self.crowd(t), 0.0
         for u, unit in self.units.items():  # callers first: who asks whom for how much
             jitter, slower, stray = (
                 unit.rnd.gauss(1, 0.03),

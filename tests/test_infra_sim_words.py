@@ -253,7 +253,7 @@ def test_what_the_guide_shows_works(guide, tmp_path, capsys):
     for e in Scenario(**scenario).events:
         assert e.problem(tidewell) is None
 
-    seen, records = _blocks(text, "json")
+    seen, records, surge = _blocks(text, "json")
     (tmp_path / "seen.json").write_text(seen)
     (tmp_path / "records.json").write_text(records)
     assert main(["build", "--seen", str(tmp_path / "seen.json"), "--name", "MyShop"]) == 0
@@ -262,7 +262,10 @@ def test_what_the_guide_shows_works(guide, tmp_path, capsys):
     assert [r.kind for r in load_records(tmp_path / "records.json")] == ["delay"]
     (tmp_path / "myshop.yaml").write_text(yaml.safe_dump(drafted.model_dump(mode="json")))
     assert main(["compare", *(str(tmp_path / x) for x in ("myshop.yaml", "records.json"))]) == 0
+    (tmp_path / "records.json").write_text(surge)
     capsys.readouterr()
+    assert main(["compare", *(str(tmp_path / x) for x in ("myshop.yaml", "records.json"))]) == 0
+    assert capsys.readouterr().out.count("surge") == 2  # response time, and requests answered
     (shown,) = (x for x in _blocks(text, "bash") if "--act" in x)
     line = [re.sub(r"^.*(?=companies/)", f"{HOME}/", x) for x in shown.split()[3:]]
     assert main(line) == 0

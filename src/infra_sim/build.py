@@ -61,6 +61,8 @@ def from_seen(
     request counts are over (1 = they are already per second)."""
     rate = {s: [x or 0.0 for x in row["request_rate"]] for s, row in numbers.items()}
     usual = {s: statistics.fmean(v) / per for s, v in rate.items() if v}
+    # ``rps`` is an average here, and it did serve its busiest moments (bar the odd 1%): room for those
+    peaks = {s: sorted(v)[math.ceil(0.99 * len(v)) - 1] / per for s, v in rate.items() if v}
     busiest = max(usual.values(), default=0.0)
     kept = {s for s, r in usual.items() if r > busiest * RARE}
     notes = []
@@ -95,6 +97,8 @@ def from_seen(
         row: dict[str, Any] = {"name": s, "timeout_ms": 60000, "retries": 0, "blocking": False}
         if _STORE.search(s):
             row["kind"] = "database"
+        if peaks[s] > usual[s] * 1.05:
+            row["headroom"] = round(2 * peaks[s] / usual[s], 2)
         waits = {b: n for (a, b), n in times.items() if a == s}
         weighs = {b: heavy.get((s, b), 1.0) for b in waits}
         left = usual[s] - sum(n * usual[a] for (a, b), n in times.items() if b == s)
@@ -136,6 +140,12 @@ def from_seen(
         say(
             "타임아웃은 60초, 재시도는 0번, 레플리카 수와 알림 규칙은 기본값으로 설정",
             "timeouts set to 60 s, no retries; replica counts and alert rules left at their defaults",
+        )
+    )
+    notes.append(
+        say(
+            "처리 용량(headroom)은 기록에서 가장 바빴던 때의 2배로 설정",
+            "capacity (headroom) set to twice the busiest moment in the metrics",
         )
     )
     notes.append(
