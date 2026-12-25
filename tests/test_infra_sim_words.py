@@ -9,9 +9,11 @@ import urllib.request
 from pathlib import Path
 
 import pytest
+import yaml
 
 from infra_sim import Company, Scenario, draw_scenario, load_company, words
 from infra_sim.__main__ import main
+from infra_sim.likeness import load_records
 from infra_sim.live import PAGE, Live, Served, tell
 from infra_sim.scenario import CURE, Event, outcome, wait_for_call
 from infra_sim.tools import Tools
@@ -21,6 +23,11 @@ HOME = Path(__file__).parent.parent
 COMPANIES = sorted((HOME / "companies").glob("*.yaml"))
 MARLOW = HOME / "companies" / "marlow.yaml"
 KOREAN = re.compile("[가-힣]")
+# the user guide, here or where the simulator stands alone
+GUIDES = [
+    next(p for p in (HOME / "docs" / f"GUIDE{x}.md", HOME / f"README{x}.md") if p.exists())
+    for x in ("", ".en")
+]
 # one of everything that can happen, at Marlow
 EVERYTHING = [
     *({"what": "bad_deploy", "where": "checkout@main", "effect": e}
@@ -210,3 +217,54 @@ def test_no_korean_sentence_stands_without_its_english():
             if isinstance(node, ast.Constant) and KOREAN.search(str(node.value)):
                 about_code = isinstance(above[node], ast.Expr)  # a docstring
                 assert about_code or has_english(node, above), f"{path.name}:{node.lineno}"
+
+
+# ── the user guide ──
+
+
+def _blocks(text: str, of: str) -> list[str]:
+    return re.findall(rf"```{of}\n(.*?)```", text, re.S)
+
+
+def test_both_guides_say_the_same():
+    """A key, an event or a command added to one is missing from the other: this is where it shows."""
+    ko, en = (p.read_text("utf-8") for p in GUIDES)
+    assert [len(x) for x in re.findall(r"^#+", ko, re.M)] == [
+        len(x) for x in re.findall(r"^#+", en, re.M)
+    ]
+
+    def keys(text):  # the first cell of every table row, without its heading
+        rows = re.findall(r"^\| ([^|]+) \|", text, re.M)
+        return [re.findall(r"`[^`]+`|\d{4}", x) for x in rows if re.search(r"`|\d{4}", x)]
+
+    assert keys(ko) == keys(en) and len(keys(en)) > 25
+    assert _blocks(ko, "json") == _blocks(en, "json")
+    # the short way to start it is Korean, so the English one spells the command out
+    at = "python -m infra_sim serve companies/"
+    ko = ko.replace("python -m infra_sim serve companies/fernhill.yaml\n", f"{at}fernhill.yaml\n")
+    ko = ko.replace("python -m infra_sim serve companies/tidewell.yaml\n", f"{at}tidewell.yaml\n")
+    assert _blocks(ko, "bash") == _blocks(en, "bash")
+    said = re.sub(r"`[^`]*`|\[한국어\]", "", en)
+    assert not KOREAN.search(said), KOREAN.findall(said)
+
+
+@pytest.mark.parametrize("guide", GUIDES, ids=["ko", "en"])
+def test_what_the_guide_shows_works(guide, tmp_path, capsys):
+    text = guide.read_text("utf-8")
+    company, scenario = (yaml.safe_load(x) for x in _blocks(text, "yaml"))
+    assert len(Company(**company).units) == 2
+    tidewell = load_company(HOME / "companies" / "tidewell.yaml", "en")
+    for e in Scenario(**scenario).events:
+        assert e.problem(tidewell) is None
+
+    seen, records = _blocks(text, "json")
+    (tmp_path / "seen.json").write_text(seen)
+    (tmp_path / "records.json").write_text(records)
+    assert main(["build", "--seen", str(tmp_path / "seen.json"), "--name", "MyShop"]) == 0
+    drafted = Company(**yaml.safe_load(capsys.readouterr().out))
+    assert drafted.services["shop"].calls == {"stock": pytest.approx(2, abs=0.01)}
+    assert [r.kind for r in load_records(tmp_path / "records.json")] == ["delay"]
+    assert "--front" in text and "Service" in text
+    # every kind of event it lists is one, and every one is listed
+    listed = set(re.findall(r"`(\w+)`", "".join(re.findall(r"^\| `[^|]+\|", text, re.M))))
+    assert {*CURE, "tool"} <= listed

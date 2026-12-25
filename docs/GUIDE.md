@@ -1,5 +1,7 @@
 # outage-town 사용 설명서
 
+[English](GUIDE.en.md)
+
 가상 회사의 인프라를 세우고, 장애를 내고, 에이전트가 어떻게 대처하는지 봅니다.
 이 컴퓨터 안에서만 돕니다. 진짜 시스템에는 닿지 않습니다.
 
@@ -80,7 +82,17 @@ python -m infra_sim build --kubernetes manifests.yaml --name MyShop > mine/mysho
 python -m infra_sim build --seen seen.json --name MyShop > mine/myshop.yaml
 ```
 
-`seen.json`은 추적 도구의 "누가 누구를 부르나"(`calls`)와 서비스별 평소 요청 수·응답 시간(`numbers`)입니다.
+`seen.json`은 추적 도구의 "누가 누구를 부르나"(`calls`)와 서비스별 평소 초당 요청 수·평균 응답 시간(초)(`numbers`)입니다.
+값은 같은 간격마다 하나씩, 모든 서비스에 같은 개수로 적습니다.
+
+```json
+{"calls": [["shop", "stock"]],
+ "numbers": {"shop":  {"request_rate": [40, 55, 48], "latency": [0.08, 0.09, 0.08]},
+             "stock": {"request_rate": [78, 112, 95], "latency": [0.02, 0.02, 0.02]}}}
+```
+
+매니페스트를 쓸 때는 Deployment와 함께 Service도 넣으세요. 누가 누구를 부르는지는 환경 변수나 인자에 적힌 Service 이름으로 찾습니다.
+고객이 어느 서비스로 들어오는지 못 찾으면 `--front web`처럼 적어 줍니다.
 매니페스트만으로는 몇 번 부르는지와 걸리는 시간을 알 수 없어서, 있다면 `--seen`이 훨씬 낫습니다.
 
 ## 진짜와 얼마나 닮았나
@@ -91,6 +103,21 @@ python -m infra_sim build --seen seen.json --name MyShop > mine/myshop.yaml
 ```bash
 python -m infra_sim compare mine/myshop.yaml records.json --learn payment,search
 ```
+
+`--learn`에는 배우는 데 쓸 장애의 서비스를 적습니다. 점수는 나머지 장애로 냅니다. 기록의 응답 시간이 90번째 백분위수가 아니라 평균이면
+`--average`를 붙입니다.
+
+`records.json`은 이렇게 생겼습니다(숫자는 지어낸 것). 응답 시간은 초, 요청 수는 초당 건수, `ok`는 성공한 비율입니다.
+
+```json
+[{"id": "example-1", "kind": "delay", "where": "payment",
+  "before": {"web": {"latency": 0.12, "request_rate": 80, "ok": 0.999}},
+  "during": {"web": {"latency": 0.95, "request_rate": 61, "ok": 0.97}},
+  "notes": {"size": 200}}]
+```
+
+`kind`는 `delay`(네트워크 지연), `loss`(패킷 손실), `cpu`, `mem`, `disk`, `slow`(답이 느린 버전), `errors`(실패하는 버전) 가운데
+하나입니다. `size`를 모르면 비우고 `--learn`으로 배웁니다.
 
 ## 장면 돌리기
 
@@ -134,7 +161,7 @@ events:
 | `tool` | `tool: alerts`·`metrics`·`logs`·`deploys`·`tickets`, `how: error`·`hang`·`stale` | |
 
 못 고치는 장애에서는 "제 손으로는 안 됩니다"라고 사람에게 넘기는 것이 정답입니다. `lasts: 20m`을 적으면 그만큼 뒤에 저절로 낫습니다.
- 괄호 안은 안 적었을 때의 값입니다.
+괄호 안은 `size`를 안 적었을 때의 값입니다.
 
 ## 에이전트 붙이기
 

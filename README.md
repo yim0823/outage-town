@@ -137,7 +137,7 @@ python -m infra_sim build --kubernetes manifests.yaml --name MyShop > mine/mysho
 - 지어낸 회사와 장면
 - 끼워 쓰는 도구 파일([tools/zabbix.py](tools/zabbix.py)가 본보기)
 - 공개된 다른 장애 기록과 견준 결과. 점수가 낮게 나온 것일수록 좋습니다
-- 설명서의 영어 번역
+- `docs/`의 닮은 정도 문서와 설계 문서의 영어 번역
 
 회사 파일과 장면은 지어냈거나 공개 자료에서 온 것만 받습니다. 실제 회사의 것은 이름을 바꿨어도 받지 않습니다.
 

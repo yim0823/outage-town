@@ -419,6 +419,17 @@ def test_manifests_say_who_calls_whom(tmp_path, capsys):
     assert main(["check", str(tmp_path / "shop.yaml")]) == 0
 
 
+def test_manifests_without_their_services_make_no_empty_company(tmp_path, capsys):
+    alone = "\n---\n".join(x for x in MANIFESTS.split("\n---\n") if "kind: Service," not in x)
+    (tmp_path / "all.yaml").write_text(alone)
+    ask = ["build", "--kubernetes", str(tmp_path / "all.yaml"), "--name", "Shop"]
+    assert main(ask) == 2
+    said = capsys.readouterr()
+    assert not said.out and "Service" in said.err and "--front" in said.err
+    assert main([*ask, "--front", "web"]) == 0
+    assert "web" in capsys.readouterr().out
+
+
 def test_the_command_line_compares_a_company_with_its_past(tmp_path, capsys):
     truth = built(**TIMES)
     rows = [

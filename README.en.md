@@ -6,7 +6,7 @@
 ![python](https://img.shields.io/badge/python-3.11%2B-blue)
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-[한국어](README.md) · The control room and the command line speak English and Korean. The longer guides in `docs/` are in Korean for now.
+[한국어](README.md) · [User guide](docs/GUIDE.en.md) · [How close is it?](docs/LIKENESS.md) (Korean) · [Design](docs/DESIGN.md) (Korean)
 
 ![An outage spreads, then a rollback ends it](docs/outage.en.gif)
 
@@ -109,7 +109,8 @@ All alerts are off.
 ```
 
 It is right only when a bad release is the cause. [agents/simplest.py](agents/simplest.py) is one short file with no
-dependencies. Beat it. A tool of your own plugs in as one file: `--tool zabbix=tools/zabbix.py`.
+dependencies. Beat it. A tool of your own plugs in as [one file](docs/GUIDE.en.md#connect-an-agent):
+`--tool zabbix=tools/zabbix.py`.
 
 ## Your own company
 
@@ -131,16 +132,17 @@ mkdir -p mine
 python -m infra_sim build --kubernetes manifests.yaml --name MyShop > mine/myshop.yaml
 ```
 
-With recordings of your own past incidents, `compare` measures how close the copy comes.
+With recordings of your own past incidents, `compare` measures how close the copy comes. What else a company file
+or a scenario can say is in the [user guide](docs/GUIDE.en.md).
 
 > **A file drafted from a real company describes that company.** Do not publish it. Git ignores the `mine/` folder.
 
 ## Contributing
 
 Issues and pull requests are welcome, above all: made-up companies and scenarios, plug-in tools
-([tools/zabbix.py](tools/zabbix.py) is the example), English versions of the guides in `docs/`, and comparisons with other public recordings, the
-worse the score the better. Companies and scenarios must be invented or come from public sources. A real company's, renamed or
-not, will not be merged.
+([tools/zabbix.py](tools/zabbix.py) is the example), English versions of the two Korean documents in
+`docs/`, and comparisons with other public recordings, the worse the score the better. Companies and scenarios must be invented
+or come from public sources. A real company's, renamed or not, will not be merged.
 
 ```bash
 pip install -e ".[dev]"

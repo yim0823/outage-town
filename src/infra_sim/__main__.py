@@ -205,6 +205,19 @@ def _build(args) -> int:
     else:
         seen = json.loads(text)
         draft = build.from_seen(args.name, seen["calls"], seen["numbers"], seen.get("per", 1.0))
+    if not draft.company["services"]:  # an empty company would only fail later, and say less
+        print(
+            say(
+                "고객의 요청이 들어올 서비스를 찾지 못했습니다. 매니페스트라면 Service도 함께 넣으세요. "
+                "부르는 쪽은 환경 변수나 인자에 적힌 Service 이름으로 찾습니다. "
+                "그래도 모르면 --front로 고객이 닿는 서비스를 적으세요",
+                "found no service that customers reach. With manifests, include the Services too: "
+                "a caller is known by the name of a Service in its environment or arguments. "
+                "If that is not enough, name the one customers reach with --front",
+            ),
+            file=sys.stderr,
+        )
+        return 2
     print(draft.yaml(), end="")
     return 0
 
