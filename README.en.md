@@ -2,7 +2,7 @@
 
 **One YAML file is one company. It runs, it breaks, and it can be fixed.**
 
-[![tests](https://github.com/yim0823/outage-town/actions/workflows/tests.yml/badge.svg)](https://github.com/yim0823/outage-town/actions/workflows/tests.yml)
+[![tests](https://github.com/yim0823/outage-town/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/yim0823/outage-town/actions/workflows/tests.yml)
 ![python](https://img.shields.io/badge/python-3.11%2B-blue)
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 

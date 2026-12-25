@@ -2,7 +2,7 @@
 
 **설정 파일 한 장이면 회사가 서고, 장애가 나고, 고칠 수 있습니다.**
 
-[![tests](https://github.com/yim0823/outage-town/actions/workflows/tests.yml/badge.svg)](https://github.com/yim0823/outage-town/actions/workflows/tests.yml)
+[![tests](https://github.com/yim0823/outage-town/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/yim0823/outage-town/actions/workflows/tests.yml)
 ![python](https://img.shields.io/badge/python-3.11%2B-blue)
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
