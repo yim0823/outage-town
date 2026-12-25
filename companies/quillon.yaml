@@ -1,34 +1,35 @@
 # 식재료 새벽배송. 지어낸 회사다. 서비스가 많고 권역이 셋이라, 증상에서 원인까지 길이 멀다.
+# Overnight grocery delivery, made up. Many services in three regions: a long way from symptom to cause.
 company: Quillon
-about: 식재료 새벽배송 (가상)
+about: {ko: 식재료 새벽배송 (가상), en: Overnight grocery delivery (made up)}
 timezone: Asia/Seoul
 starts: 2027-02-15 19:00
 busiest_hour: 22
 seed: 21
 
 sites:
-  capital: {name: 수도권, code: cap}
-  yeongnam: {name: 영남, code: yn, share: 0.5}
-  honam: {name: 호남, code: hn, share: 0.3}
+  capital: {name: {ko: 수도권, en: Capital}, code: cap}
+  yeongnam: {name: {ko: 영남, en: Yeongnam}, code: yn, share: 0.5}
+  honam: {name: {ko: 호남, en: Honam}, code: hn, share: 0.3}
 
 services:
-  app-gateway: {name: 앱 관문, rps: 120, latency_ms: 12, replicas: 6, calls: {home: 0.6, cart: 0.3, order: 0.1}}
-  partner-gateway: {name: 제휴 관문, rps: 20, latency_ms: 15, calls: [order]}
-  home:      {name: 홈 화면, latency_ms: 35, calls: [catalog, recommend]}
-  recommend: {name: 추천, latency_ms: 70, calls: [catalog]}
-  catalog:   {name: 상품정보, latency_ms: 20, replicas: 5, calls: [price]}
-  price:     {name: 가격, latency_ms: 15, replicas: 4}
-  cart:      {name: 장바구니, latency_ms: 30, calls: [price, stock]}
-  order:     {name: 주문, latency_ms: 60, replicas: 4, calls: [stock, coupon, pay, slot]}
-  coupon:    {name: 쿠폰, latency_ms: 25, replicas: 2}
-  pay:       {name: 결제, latency_ms: 50, calls: [bank]}
-  slot:      {name: 배송시간, latency_ms: 30, calls: [routing]}
-  routing:   {name: 배차, latency_ms: 80, timeout_ms: 1500, calls: [maps]}
-  stock:     {name: 창고재고, latency_ms: 25, replicas: 4}
+  app-gateway: {name: {ko: 앱 관문, en: App gateway}, rps: 120, latency_ms: 12, replicas: 6, calls: {home: 0.6, cart: 0.3, order: 0.1}}
+  partner-gateway: {name: {ko: 제휴 관문, en: Partner gateway}, rps: 20, latency_ms: 15, calls: [order]}
+  home:      {name: {ko: 홈 화면, en: Home screen}, latency_ms: 35, calls: [catalog, recommend]}
+  recommend: {name: {ko: 추천, en: Recommendations}, latency_ms: 70, calls: [catalog]}
+  catalog:   {name: {ko: 상품정보, en: Catalog}, latency_ms: 20, replicas: 5, calls: [price]}
+  price:     {name: {ko: 가격, en: Prices}, latency_ms: 15, replicas: 4}
+  cart:      {name: {ko: 장바구니, en: Cart}, latency_ms: 30, calls: [price, stock]}
+  order:     {name: {ko: 주문, en: Orders}, latency_ms: 60, replicas: 4, calls: [stock, coupon, pay, slot]}
+  coupon:    {name: {ko: 쿠폰, en: Coupons}, latency_ms: 25, replicas: 2}
+  pay:       {name: {ko: 결제, en: Payment}, latency_ms: 50, calls: [bank]}
+  slot:      {name: {ko: 배송시간, en: Delivery slots}, latency_ms: 30, calls: [routing]}
+  routing:   {name: {ko: 배차, en: Routing}, latency_ms: 80, timeout_ms: 1500, calls: [maps]}
+  stock:     {name: {ko: 창고재고, en: Warehouse stock}, latency_ms: 25, replicas: 4}
 
 externals:
-  bank: {name: 은행망, latency_ms: 220}
-  maps: {name: 지도 업체, latency_ms: 90}
+  bank: {name: {ko: 은행망, en: Bank network}, latency_ms: 220}
+  maps: {name: {ko: 지도 업체, en: Map provider}, latency_ms: 90}
 
 names:
   alerts: {svc: "{service}", region: "{code}"}

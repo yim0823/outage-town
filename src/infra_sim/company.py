@@ -8,7 +8,16 @@ from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
+
+from infra_sim.words import LANGUAGES, Language, language, say, speaking
 
 TOOLS = ("alerts", "metrics", "logs", "deploys", "tickets")
 METRICS = (
@@ -32,8 +41,17 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")  # a misspelt key must not pass as a default
 
 
-class Site(_Strict):
-    name: str
+class _Named(_Strict):
+    """``name: Orders``, or in both languages: ``name: {ko: 주문, en: Orders}``."""
+
+    name: str  # in the company's own language
+    also: dict[Language, str] = {}  # in each language the file gave: for who reads it in another
+
+    def spoken(self, lang: Language | None) -> str:
+        return self.also.get(lang, self.name) if lang else self.name
+
+
+class Site(_Named):
     code: str = ""  # how short names spell it; default: the first three letters of the id
     share: float = Field(1.0, gt=0)  # this site's part of the front doors' requests
 
@@ -50,8 +68,7 @@ class Page(_Strict):
     _list = field_validator("calls", "at_once", "after", mode="before")(lambda v: _counted(v))
 
 
-class Service(_Strict):
-    name: str
+class Service(_Named):
     short: str = ""  # some tools use an abbreviation; default: the id without dashes
     kind: Literal["app", "database"] = "app"  # a database has connections, not workers
     calls: dict[str, float] = {}  # who it calls → how many calls per request, one after another
@@ -100,15 +117,13 @@ def _counted(v: Any) -> Any:
     return {x: 1.0 for x in v} if isinstance(v, list) else v
 
 
-class External(_Strict):
+class External(_Named):
     """Somebody else's service. It can fail; nobody here can restart it."""
 
-    name: str
     latency_ms: float = Field(120, gt=0)
 
 
-class AlertRule(_Strict):
-    name: str
+class AlertRule(_Named):
     metric: Literal[METRICS]  # type: ignore[valid-type]
     above: float | None = None
     below: float | None = None
@@ -158,6 +173,8 @@ HOGS = {
 
 class Company(_Strict):
     company: str
+    # what its people speak: its names, its tickets, the words somebody is called with
+    language: Language = Field(default_factory=language)
     about: str = ""
     timezone: str = "Asia/Seoul"
     starts: datetime = datetime(2027, 1, 4, 9, 0)
@@ -181,12 +198,36 @@ class Company(_Strict):
     ]
     unwatched: list[str] = []  # "service@site": nobody attached monitoring to it
 
-    @field_validator("sites", mode="before")
+    @model_validator(mode="before")
     @classmethod
-    def _sites(cls, v: Any) -> Any:
-        if not isinstance(v, dict):
-            return v
-        return {k: {"name": x} if isinstance(x, str) else x for k, x in v.items()}
+    def _one_language(cls, data: Any) -> Any:
+        """Every name given in two languages → the one this company speaks, the other kept beside."""
+        if not isinstance(data, dict):
+            return data
+        lang = data.get("language") or language()
+
+        def both(v: Any) -> bool:
+            return isinstance(v, dict) and bool(v) and set(v) <= set(LANGUAGES)
+
+        def pick(v: dict) -> Any:
+            return v.get(lang) or next(iter(v.values()))
+
+        def named(row: Any) -> Any:
+            if both(row) or isinstance(row, str):
+                row = {"name": row}
+            if isinstance(row, dict) and both(row.get("name")):
+                row = {**row, "name": pick(row["name"]), "also": row["name"]}
+            return row
+
+        data = dict(data)
+        if both(data.get("about")):
+            data["about"] = pick(data["about"])
+        for part in ("sites", "services", "externals"):
+            if isinstance(data.get(part), dict):
+                data[part] = {k: named(x) for k, x in data[part].items()}
+        if isinstance(data.get("alerts"), list):
+            data["alerts"] = [named(x) for x in data["alerts"]]
+        return data
 
     # ── who is where ──
 
@@ -211,12 +252,12 @@ class Company(_Strict):
             for c, n in self.services[service].per_request.items()
         ]
 
-    def say(self, unit: str) -> str:
-        """ "서울 결제" — or an external's own name."""
+    def say(self, unit: str, lang: Language | None = None) -> str:
+        """ "Seoul Payment", "서울 결제" — or an external's own name."""
         if unit in self.externals:
-            return self.externals[unit].name
+            return self.externals[unit].spoken(lang)
         service, site = unit.split("@")
-        return f"{self.sites[site].name} {self.services[service].name}"
+        return f"{self.sites[site].spoken(lang)} {self.services[service].spoken(lang)}"
 
     # ── names ──
 
@@ -261,35 +302,61 @@ class Company(_Strict):
 
     def _problems(self) -> list[str]:
         out = []
+
+        def wrong(ko: str, en: str) -> None:
+            out.append(say(ko, en, self.language))
+
         both = set(self.services) & set(self.externals)
         if both:
-            out.append(f"{sorted(both)}: 서비스와 외부 업체가 같은 id를 씁니다")
+            wrong(
+                f"{sorted(both)}: 서비스와 외부 업체가 같은 id를 씁니다",
+                f"{sorted(both)}: a service and a vendor share one id",
+            )
         for sid, s in self.services.items():
             if s.pages and (s.calls or s.at_once or s.after):
-                out.append(
-                    f"services.{sid}: pages를 적었으면 calls·at_once·after는 그 안에 적으세요"
+                wrong(
+                    f"services.{sid}: pages를 적었으면 calls·at_once·after는 그 안에 적으세요",
+                    f"services.{sid}: with pages, write calls, at_once and after inside each page",
                 )
             for c in s.per_request:
                 if c not in self.services and c not in self.externals:
-                    out.append(f"services.{sid}.calls: '{c}'라는 서비스나 외부 업체가 없습니다")
+                    wrong(
+                        f"services.{sid}.calls: '{c}'라는 서비스나 외부 업체가 없습니다",
+                        f"services.{sid}.calls: there is no service or vendor '{c}'",
+                    )
             for c in s.weighs:
                 if c not in s.per_request:
-                    out.append(f"services.{sid}.weighs: '{c}'를 부르지 않습니다")
+                    wrong(
+                        f"services.{sid}.weighs: '{c}'를 부르지 않습니다",
+                        f"services.{sid}.weighs: it does not call '{c}'",
+                    )
             for c in s.optional:
                 if c not in s.per_request:
-                    out.append(f"services.{sid}.optional: '{c}'를 부르지 않습니다")
+                    wrong(
+                        f"services.{sid}.optional: '{c}'를 부르지 않습니다",
+                        f"services.{sid}.optional: it does not call '{c}'",
+                    )
             for where in s.sites or []:
                 if where not in self.sites:
-                    out.append(f"services.{sid}.sites: '{where}'라는 지점이 없습니다")
+                    wrong(
+                        f"services.{sid}.sites: '{where}'라는 지점이 없습니다",
+                        f"services.{sid}.sites: there is no site '{where}'",
+                    )
         if not any(s.rps for s in self.services.values()):
-            out.append("services: 고객이 부르는 서비스가 하나는 있어야 합니다 (rps를 적으세요)")
+            wrong(
+                "services: 고객이 부르는 서비스가 하나는 있어야 합니다 (rps를 적으세요)",
+                "services: customers must reach at least one service (give it rps)",
+            )
         if out:
             return out
         for site in self.sites:
             for sid, s in self.services.items():
                 for c in s.per_request if self.runs(sid, site) else []:
                     if c in self.services and not self.runs(c, site):
-                        out.append(f"{sid}@{site}가 부르는 {c}가 {site}에는 없습니다")
+                        wrong(
+                            f"{sid}@{site}가 부르는 {c}가 {site}에는 없습니다",
+                            f"{sid}@{site} calls {c}, which does not run at {site}",
+                        )
         try:
             order = self._sorted()
         except CompanyError as exc:
@@ -300,31 +367,52 @@ class Company(_Strict):
         reached = {u for front in self.fronts for u in self._below(front)}
         for unit in self.units:
             if unit not in reached:
-                out.append(f"{unit}: 아무 요청도 가지 않습니다 (부르는 서비스가 없습니다)")
+                wrong(
+                    f"{unit}: 아무 요청도 가지 않습니다 (부르는 서비스가 없습니다)",
+                    f"{unit}: no request ever reaches it (nothing calls it)",
+                )
         for unit in self.unwatched:
             if unit not in self.units:
-                out.append(f"unwatched: '{unit}'가 없습니다 (서비스@지점으로 적으세요)")
+                wrong(
+                    f"unwatched: '{unit}'가 없습니다 (서비스@지점으로 적으세요)",
+                    f"unwatched: there is no '{unit}' (write service@site)",
+                )
         for tool in TOOLS:
             seen: dict[str, str] = {}
             for unit in self.units:
                 try:
                     name = str(self.called(tool, unit))
                 except (KeyError, IndexError, ValueError) as exc:
-                    out.append(f"names.{tool}: 쓸 수 없는 낱말입니다 ({exc})")
+                    wrong(
+                        f"names.{tool}: 쓸 수 없는 낱말입니다 ({exc})",
+                        f"names.{tool}: not a word it knows ({exc})",
+                    )
                     break
                 if name in seen:
-                    out.append(f"names.{tool}: {seen[name]}와 {unit}가 같은 이름 '{name}'이 됩니다")
+                    wrong(
+                        f"names.{tool}: {seen[name]}와 {unit}가 같은 이름 '{name}'이 됩니다",
+                        f"names.{tool}: {seen[name]} and {unit} both come out as '{name}'",
+                    )
                     break
                 seen[name] = unit
         if self.latency_buckets_ms != sorted(set(self.latency_buckets_ms)):
-            out.append("latency_buckets_ms: 작은 값부터 겹치지 않게 적으세요")
+            wrong(
+                "latency_buckets_ms: 작은 값부터 겹치지 않게 적으세요",
+                "latency_buckets_ms: smallest first, none twice",
+            )
         for rule in self.alerts:
             if (rule.above is None) == (rule.below is None):
-                out.append(f"alerts.{rule.name}: above와 below 가운데 하나만 적으세요")
+                wrong(
+                    f"alerts.{rule.name}: above와 below 가운데 하나만 적으세요",
+                    f"alerts.{rule.name}: give either above or below, one of them",
+                )
         try:
             ZoneInfo(self.timezone)
         except (KeyError, ValueError, OSError):
-            out.append(f"timezone: '{self.timezone}'라는 시간대가 없습니다")
+            wrong(
+                f"timezone: '{self.timezone}'라는 시간대가 없습니다",
+                f"timezone: there is no time zone '{self.timezone}'",
+            )
         return out
 
     def _below(self, unit: str) -> set[str]:
@@ -344,7 +432,14 @@ class Company(_Strict):
             if state.get(sid) == 2:
                 return
             if state.get(sid) == 1:
-                raise CompanyError(f"서비스가 서로를 돌아가며 부릅니다: {' → '.join([*path, sid])}")
+                ring = " → ".join([*path, sid])
+                raise CompanyError(
+                    say(
+                        f"서비스가 서로를 돌아가며 부릅니다: {ring}",
+                        f"services call each other in a circle: {ring}",
+                        self.language,
+                    )
+                )
             state[sid] = 1
             for c in self.services[sid].per_request:
                 if c in self.services:
@@ -361,10 +456,14 @@ def read_yaml(path: str | Path) -> dict:
     try:
         data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
     except yaml.YAMLError as exc:
-        raise CompanyError(f"{path}: YAML로 읽을 수 없습니다: {exc}") from exc
+        why = say("YAML로 읽을 수 없습니다", "not readable as YAML")
+        raise CompanyError(f"{path}: {why}: {exc}") from exc
     if not isinstance(data, dict):
-        raise CompanyError(f"{path}: 비어 있거나 '이름: 값' 모양이 아닙니다")
-    # x-…: a place to write what several services share once (YAML's own "&이름" and "<<: *이름")
+        why = say(
+            "비어 있거나 '이름: 값' 모양이 아닙니다", "empty, or not in the form 'name: value'"
+        )
+        raise CompanyError(f"{path}: {why}")
+    # x-…: a place to write what several services share once (YAML's own "&name" and "<<: *name")
     return {k: v for k, v in data.items() if not str(k).startswith("x-")}
 
 
@@ -372,8 +471,11 @@ def explain(exc: ValidationError) -> str:
     return "\n".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
 
 
-def load_company(path: str | Path) -> Company:
+def load_company(path: str | Path, lang: Language | None = None) -> Company:
+    """``lang``: run it in this language, whatever the file or this computer says."""
+    with speaking(lang):
+        data = read_yaml(path)
     try:
-        return Company(**read_yaml(path))
+        return Company(**(data | ({"language": lang} if lang else {})))
     except ValidationError as exc:
         raise CompanyError(f"{path}\n{explain(exc)}") from exc

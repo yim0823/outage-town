@@ -19,10 +19,12 @@ from pydantic import ValidationError
 from infra_sim.company import AlertRule, Company, explain
 from infra_sim.scenario import USUAL, Call, Event, Scenario, josa, wait_for_call
 from infra_sim.tools import FACES, Reply, Tools
+from infra_sim.words import LANGUAGES, Language, say
 from infra_sim.world import DT, ActionRefused, World
 
 PAGE = Path(__file__).with_name("page.html")
 TRAIL = 240  # ticks of history the control room draws: an hour
+A_PERSON = "a person"  # who answered in the control room; the name is said in the reader's language
 
 
 class Live:
@@ -120,56 +122,71 @@ class Live:
         with self.lock:
             row = self.asked[id_]
             if row["answer"] is not None or answer not in row["choices"]:
-                raise ValueError("이미 답했거나, 고를 수 없는 답입니다")
+                raise ValueError(
+                    say(
+                        "이미 답했거나, 고를 수 없는 답입니다",
+                        "already answered, or not one of the choices",
+                        self.company.language,
+                    )
+                )
             row["answer"] = answer
-            self.note("사람", answer)
+            self.note(A_PERSON, answer)
 
     def ask(self, face: str, method: str, path: str, query: dict, body: Any) -> Any:
         with self.lock:
             self.catch_up()
             return self.tools.answer(face, method, path, query, body)
 
-    def state(self) -> dict[str, Any]:
-        """Everything the control room draws."""
+    def state(self, lang: Language | None = None) -> dict[str, Any]:
+        """Everything the control room draws, for somebody who reads ``lang``. What an agent or a
+        ticket said stays in the words it was said in."""
+        lang = lang or self.company.language
         with self.lock:
             self.catch_up()
             w, c, idle = self.world, self.company, self.untouched
             first = max(0, len(w.harm) - TRAIL)
             firing = {f.unit for f in w.firing()}
             log = [
-                {"t": t, "kind": "event", "text": tell(c, e), "unit": e.where}
+                {"t": t, "kind": "event", "text": tell(c, e, lang), "unit": e.where}
                 for t, e in w.happened
             ]
             log += [
-                {"t": a.at, "kind": "act", "text": _did(c, a), "unit": a.unit} for a in w.actions
+                {"t": a.at, "kind": "act", "text": _did(c, a, lang), "unit": a.unit}
+                for a in w.actions
             ]
             log += [
                 {
                     "t": f.since,
                     "kind": "alert",
-                    "text": f"{c.say(f.unit)} 알림: {_alarm(f.rule)}",
+                    "text": f"{c.say(f.unit, lang)}{say(' 알림', '', lang)}: {_alarm(f.rule, lang)}",
                     "unit": f.unit,
                 }
                 for f in w.firings
             ]
             log += [
-                {"t": n["t"], "kind": "note", "text": n["text"], "who": n["who"]}
+                {
+                    "t": n["t"],
+                    "kind": "note",
+                    "text": n["text"],
+                    "who": say("사람", "A person", lang) if n["who"] is A_PERSON else n["who"],
+                }
                 for n in self.notes
             ]
             return {
                 "company": c.company,
                 "about": c.about,
+                "language": lang,
                 "t": w.t,
                 "clock": w.now.strftime("%H:%M:%S"),
                 "zone": w.now.strftime("%Z"),
                 "date": w.now.strftime("%Y-%m-%d"),
                 "speed": self.speed,
                 "tick": DT,
-                "sites": [{"id": k, "name": v.name} for k, v in c.sites.items()],
+                "sites": [{"id": k, "name": v.spoken(lang)} for k, v in c.sites.items()],
                 "units": [
                     {
                         "id": u,
-                        "name": c.services[u.split("@")[0]].name,
+                        "name": c.services[u.split("@")[0]].spoken(lang),
                         "site": u.split("@")[1],
                         "front": u in c.fronts,
                         "database": w.units[u].database,
@@ -188,7 +205,7 @@ class Live:
                     for u in w.units
                 ],
                 "externals": [
-                    {"id": x, "name": e.name, "errors": w.outside[x][0]}
+                    {"id": x, "name": e.spoken(lang), "errors": w.outside[x][0]}
                     for x, e in c.externals.items()
                 ],
                 "tools": {t: (w.tool_fault(t) or [None])[0] for t in FACES.values()},
@@ -204,69 +221,115 @@ class Live:
             }
 
 
+# in Korean and in English; after each metric, its unit
 _METRIC = {
-    "request_rate": ("초당 요청", "건"),
-    "error_ratio": ("실패", "%"),
-    "latency_p95_seconds": ("p95 응답", "초"),
-    "cpu_ratio": ("CPU", "%"),
-    "memory_ratio": ("메모리", "%"),
-    "busy_worker_ratio": ("일하는 워커", "%"),
-    "disk_ratio": ("디스크", "%"),
-    "replicas_ready": ("떠 있는 서버", "대"),
-    "replicas_wanted": ("있어야 할 서버", "대"),
+    "request_rate": ("초당 요청", "requests a second", "건", ""),
+    "error_ratio": ("실패", "failures", "%", "%"),
+    "latency_p95_seconds": ("p95 응답", "p95 response", "초", " s"),
+    "cpu_ratio": ("CPU", "CPU", "%", "%"),
+    "memory_ratio": ("메모리", "memory", "%", "%"),
+    "busy_worker_ratio": ("일하는 워커", "busy workers", "%", "%"),
+    "disk_ratio": ("디스크", "disk", "%", "%"),
+    "replicas_ready": ("떠 있는 서버", "servers up", "대", ""),
+    "replicas_wanted": ("있어야 할 서버", "servers wanted", "대", ""),
 }
 
 
-def _alarm(rule: AlertRule) -> str:
-    what, unit = _METRIC[rule.metric]
-    limit = rule.limit * 100 if unit == "%" else rule.limit
-    return f"{what} {limit:g}{unit} {'넘음' if rule.above is not None else '밑돎'}"
+def _alarm(rule: AlertRule, lang: Language) -> str:
+    ko, en, ko_unit, en_unit = _METRIC[rule.metric]
+    limit, over = rule.limit * 100 if en_unit == "%" else rule.limit, rule.above is not None
+    return say(
+        f"{ko} {limit:g}{ko_unit} {'넘음' if over else '밑돎'}",
+        f"{en} {'above' if over else 'below'} {limit:g}{en_unit}",
+        lang,
+    )
 
 
 _BAD = {
-    "errors": "요청을 떨어뜨리는",
-    "slow": "느려지는",
-    "pause": "답마다 멈칫하는",
-    "leak": "메모리가 새는",
-    "connections": "데이터베이스 연결을 안 돌려주는",
-    "queries": "데이터베이스에 너무 많이 묻는",
+    "errors": ("요청을 떨어뜨리는", "fails requests"),
+    "slow": ("느려지는", "is slower"),
+    "pause": ("답마다 멈칫하는", "stalls before it answers"),
+    "leak": ("메모리가 새는", "leaks memory"),
+    "connections": (
+        "데이터베이스 연결을 안 돌려주는",
+        "never gives its database connections back",
+    ),
+    "queries": ("데이터베이스에 너무 많이 묻는", "asks its database far too much"),
 }
-_EATS = {"cpu": "CPU를", "memory": "메모리를", "disk": "디스크를"}
-_TOOL = {"alerts": "알림", "metrics": "지표", "logs": "로그", "deploys": "배포", "tickets": "티켓"}
-_HOW = {"error": "오류를 냄", "hang": "답이 없음", "stale": "옛 값에 멈춤", "works": "고쳐짐"}
+_EATS = {"cpu": ("CPU를", "CPU"), "memory": ("메모리를", "memory"), "disk": ("디스크를", "disk")}
+_TOOL = {
+    "alerts": ("알림", "alert"),
+    "metrics": ("지표", "metrics"),
+    "logs": ("로그", "log"),
+    "deploys": ("배포", "deployment"),
+    "tickets": ("티켓", "ticket"),
+}
+_HOW = {
+    "error": ("오류를 냄", "returns errors"),
+    "hang": ("답이 없음", "does not answer"),
+    "stale": ("옛 값에 멈춤", "is stuck on old values"),
+    "works": ("고쳐짐", "works again"),
+}
 _DID = {
-    "restart": "재시작",
-    "rollback": "이전 버전으로",
-    "scale": "늘리기",
-    "stop": "멈춤",
-    "undo": "되돌림",
+    "restart": ("재시작", "restarted"),
+    "rollback": ("이전 버전으로", "rolled back"),
+    "scale": ("늘리기", "scaled"),
+    "stop": ("멈춤", "stopped"),
+    "undo": ("되돌림", "undone"),
 }
 
 
-def tell(company: Company, e: Event) -> str:
+def tell(company: Company, e: Event, lang: Language | None = None) -> str:
     """The event in words — the truth, for the operator."""
-    at = company.sites[e.where].name if e.where in company.sites else ""
-    at = at or (company.say(e.where) if e.where else "")
+    return (_tell_ko if (lang or company.language) == "ko" else _tell_en)(company, e)
+
+
+def _tell_ko(company: Company, e: Event) -> str:
+    at = company.sites[e.where].spoken("ko") if e.where in company.sites else ""
+    at = at or (company.say(e.where, "ko") if e.where else "")
     much = e.size or USUAL.get(e.what, 0.0)
     return {
-        "bad_deploy": f"{at}에 {_BAD[e.effect]} 버전이 나감",
+        "bad_deploy": f"{at}에 {_BAD[e.effect][0]} 버전이 나감",
         "deploy": f"{at}에 멀쩡한 새 버전이 나감",
         "surge": f"{at}에 고객이 평소의 {e.size or 3:g}배로 몰림",
         "crash": f"{at} 서버 {int(e.size or 2)}대가 죽음",
         "slow_network": f"{at} 쪽 네트워크가 {much:g}ms 느려짐",
         "lossy_network": f"{at} 쪽 네트워크가 패킷의 {much * 100:g}%를 잃음",
-        "hog": f"{at} 서버에서 다른 프로그램이 {_EATS[e.takes]} 차지함",
+        "hog": f"{at} 서버에서 다른 프로그램이 {_EATS[e.takes][0]} 차지함",
         "disk_fills": f"{at} 디스크가 1분에 {much * 100:g}%씩 참",
         "cert_expired": f"{at} 인증서가 만료됨",
         "dns_down": f"{at}에서 서버 이름 찾기(DNS)가 {much * 100:g}% 실패함",
         "external_down": f"{josa(at or '업체', '이', '가')} 답하지 않음 (우리 회사 바깥)",
-        "tool": f"{_TOOL.get(e.tool or '', '')} 도구가 {_HOW[e.how]}{f' ({at})' if at else ''}",
+        "tool": f"{_TOOL[e.tool or 'alerts'][0]} 도구가 {_HOW[e.how][0]}{f' ({at})' if at else ''}",
         "ticket": f"{at}에 티켓: {e.says}",
     }[e.what]
 
 
-def _did(company: Company, a: Any) -> str:
-    return f"{company.say(a.unit)} {_DID[a.operation]} ({a.detail})"
+def _tell_en(company: Company, e: Event) -> str:
+    at = company.sites[e.where].spoken("en") if e.where in company.sites else ""
+    at = at or (company.say(e.where, "en") if e.where else "")
+    much, lost = e.size or USUAL.get(e.what, 0.0), int(e.size or 2)
+    return {
+        "bad_deploy": f"{at}: a new release {_BAD[e.effect][1]}",
+        "deploy": f"{at}: a harmless new release",
+        "surge": f"{at}: {e.size or 3:g}x the usual customers",
+        "crash": f"{at}: {lost} server{'s' if lost != 1 else ''} died",
+        "slow_network": f"{at}: the network got {much:g} ms slower",
+        "lossy_network": f"{at}: the network loses {much * 100:g}% of its packets",
+        "hog": f"{at}: another program is taking its servers' {_EATS[e.takes][1]}",
+        "disk_fills": f"{at}: the disk fills up by {much * 100:g}% a minute",
+        "cert_expired": f"{at}: the certificate expired",
+        "dns_down": f"{at}: {much * 100:g}% of name lookups (DNS) fail",
+        "external_down": f"{at or 'A vendor'} is not answering (outside the company)",
+        "tool": f"The {_TOOL[e.tool or 'alerts'][1]} tool {_HOW[e.how][1]}{f' ({at})' if at else ''}",
+        "ticket": f"{at}: a ticket: {e.says}",
+    }[e.what]
+
+
+def _did(company: Company, a: Any, lang: Language) -> str:
+    ko, en = _DID[a.operation]
+    who = company.say(a.unit, lang)
+    return say(f"{who} {ko} ({a.detail})", f"{who}: {en} ({a.detail})", lang)
 
 
 # ── HTTP ──
@@ -343,11 +406,13 @@ def _room_handler(live: Live, urls: dict[str, str]) -> type[_Handler]:
         def do_GET(self) -> None:
             if not self._here():
                 return
-            path = urlparse(self.path).path
+            url = urlparse(self.path)
+            path, lang = url.path, parse_qs(url.query).get("lang", [None])[0]
             if path == "/":
                 self._send(200, PAGE.read_text(encoding="utf-8"), "text/html; charset=utf-8")
             elif path == "/state":
-                self._send(200, {**self.live.state(), "urls": urls})
+                state = self.live.state(lang if lang in LANGUAGES else None)
+                self._send(200, {**state, "urls": urls})
             else:
                 self._send(404, {"error": "not found"})
 

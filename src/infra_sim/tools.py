@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from infra_sim.company import CompanyError
+from infra_sim.words import say
 from infra_sim.world import DT, ActionRefused, World
 
 FACES = {
@@ -106,16 +107,21 @@ def plug_in(text: str) -> tuple[str, Any]:
     or read."""
     name, _, path = text.partition("=")
     if not re.fullmatch(r"[a-z][a-z0-9-]*", name) or name in (*FACES, "room") or not path:
-        raise CompanyError(f"--tool은 이름=파일.py로 적습니다 (이미 있는 이름은 못 씀): {text!r}")
+        how = say(
+            "--tool은 이름=파일.py로 적습니다 (이미 있는 이름은 못 씀)",
+            "write --tool name=file.py (a name that is not taken)",
+        )
+        raise CompanyError(f"{how}: {text!r}")
     spec = importlib.util.spec_from_file_location(f"infra_sim_tool_{name.replace('-', '_')}", path)
     if spec is None or spec.loader is None or not Path(path).is_file():
-        raise CompanyError(f"--tool {name}: '{path}'라는 파이썬 파일이 없습니다")
+        why = say(f"'{path}'라는 파이썬 파일이 없습니다", f"there is no Python file '{path}'")
+        raise CompanyError(f"--tool {name}: {why}")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     if not callable(getattr(module, "answer", None)):
-        raise CompanyError(
-            f"--tool {name}: {path}에 answer(world, method, path, query, body)가 없습니다"
-        )
+        what = "answer(world, method, path, query, body)"
+        why = say(f"{path}에 {what}가 없습니다", f"{path} has no {what}")
+        raise CompanyError(f"--tool {name}: {why}")
     return name, module
 
 
@@ -445,11 +451,11 @@ class Tools:
         old = [
             {
                 "n": rnd.randint(10, 99),
-                "says": says,
+                "says": say(ko, en, self.company.language),
                 "status": status,
                 "at": -rnd.uniform(1, 9) * 86400,
             }
-            for says, status in _OLD
+            for ko, en, status in _OLD
             if rnd.random() < 0.15
         ]
         known = self._at("tickets", unit)
@@ -503,10 +509,10 @@ _OPEN_ONLY = re.compile(
     r'status(?:Category)?\s*!=\s*"?Done"?|resolution\s*(?:=|is)\s*"?(?:Unresolved|EMPTY)"?', re.I
 )
 _OLD = (
-    ("인증서 갱신", "To Do"),
-    ("대시보드 문구 수정 요청", "Done"),
-    ("로그 보관 기간 문의", "Done"),
-    ("테스트 계정 정리", "In Progress"),
+    ("인증서 갱신", "Renew the certificate", "To Do"),
+    ("대시보드 문구 수정 요청", "Reword a dashboard title", "Done"),
+    ("로그 보관 기간 문의", "How long do we keep logs?", "Done"),
+    ("테스트 계정 정리", "Clean up test accounts", "In Progress"),
 )
 
 

@@ -3,7 +3,7 @@
 # Written before any of its recordings were opened; the one line changed since says so. A service with
 # its own database is taken to ask it once per request; the sources of those services were not read.
 company: Sock Shop
-about: 공개 예제 상점 (실제 측정과 비교하려고 세운다)
+about: {ko: 공개 예제 상점 (실제 측정과 비교하려고 세운다), en: A public demo shop (built to compare with real measurements)}
 timezone: UTC
 starts: 2027-01-04 09:00
 busiest_hour: 9

@@ -91,4 +91,6 @@ def records(root: Path) -> tuple[list[dict], list[str]]:
 if __name__ == "__main__":
     rows, left = records(Path(sys.argv[1]))
     Path(sys.argv[2]).write_text(json.dumps(rows), encoding="utf-8")
-    print(f"{len(rows)}건. 평소가 평소가 아니어서 뺀 것 {len(left)}건: {', '.join(left)}")
+    print(
+        f"{len(rows)} incidents. Left out, not normal before it began: {', '.join(left) or 'none'}"
+    )

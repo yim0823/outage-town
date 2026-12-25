@@ -6,9 +6,9 @@
 ![python](https://img.shields.io/badge/python-3.11%2B-blue)
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-[한국어](README.md)
+[한국어](README.md) · The control room and the command line speak English and Korean. The longer guides in `docs/` are in Korean for now.
 
-![An outage spreads, then a rollback ends it](docs/outage.gif)
+![An outage spreads, then a rollback ends it](docs/outage.en.gif)
 
 An online bookstore ships a checkout release that never gives its database connections back. Twelve minutes later every
 checkout fails, and the trouble reaches payment, which shares the database, and the storefront in front. A rollback ends it. The
@@ -16,9 +16,6 @@ orange line is where the same company would have gone if nobody had touched it.
 
 Self-driving cars crash thousands of times in simulation before they meet a road. **Where does an AI agent that wants to be on
 call practise?** A real company cannot have the same outage twice. This one can, as often as you like.
-
-> The control room, the command line and the other documents are in Korean for now. The APIs an agent talks to are the tools' own.
-> Help with an English control room is very welcome.
 
 ## What it does
 
@@ -43,7 +40,8 @@ pip install -e .
 python -m infra_sim serve companies/marlow.yaml
 ```
 
-Open http://127.0.0.1:9305, click a service, and pick something to break (돌발 상황 내기). 60배 is 60× speed.
+Open http://127.0.0.1:9305, click a service, and pick something to break. At 60x you can watch it spread. English and Korean
+switch at the top right; if your computer is set to Korean and you want everything in English, add `--lang en` to the command.
 
 ## Checked against real recorded incidents
 
@@ -103,6 +101,13 @@ and put it on call from a second terminal, in the same folder. It takes about a 
 python agents/simplest.py
 ```
 
+```text
+On call. Waiting for an alert.
+Alert: ErrorRatioHigh error_ratio > 0.05 for 3m
+The newest release is inventory-seo v4.9.0. Rolling it back.
+All alerts are off.
+```
+
 It is right only when a bad release is the cause. [agents/simplest.py](agents/simplest.py) is one short file with no
 dependencies. Beat it. A tool of your own plugs in as one file: `--tool zabbix=tools/zabbix.py`.
 
@@ -133,7 +138,7 @@ With recordings of your own past incidents, `compare` measures how close the cop
 ## Contributing
 
 Issues and pull requests are welcome, above all: made-up companies and scenarios, plug-in tools
-([tools/zabbix.py](tools/zabbix.py) is the example), an English control room, and comparisons with other public recordings, the
+([tools/zabbix.py](tools/zabbix.py) is the example), English versions of the guides in `docs/`, and comparisons with other public recordings, the
 worse the score the better. Companies and scenarios must be invented or come from public sources. A real company's, renamed or
 not, will not be merged.
 

@@ -40,21 +40,23 @@ def newest_release(now: datetime) -> dict | None:
 
 
 def main() -> None:
-    print("당직 시작. 알림을 기다립니다.")
+    print("On call. Waiting for an alert.")
     while not (alerts := call(f"{ALERTMANAGER}/api/v2/alerts")):
         time.sleep(2)
     for a in alerts:
-        print("알림:", a["labels"]["alertname"], a["annotations"]["summary"])
+        print("Alert:", a["labels"]["alertname"], a["annotations"]["summary"])
     app = newest_release(when(alerts[0]["updatedAt"]))
     if app is None:
-        print("최근에 나간 배포가 없습니다. 저는 여기까지입니다.")
+        print("Nothing was released lately. That is all I know how to do.")
         return
     name, history = app["metadata"]["name"], app["status"]["history"]
-    print(f"가장 최근 배포는 {name} {history[-1]['source']['targetRevision']} 입니다. 되돌립니다.")
+    print(
+        f"The newest release is {name} {history[-1]['source']['targetRevision']}. Rolling it back."
+    )
     call(f"{ARGOCD}/api/v1/applications/{name}/rollback", {"id": history[-2]["id"]})
     while call(f"{ALERTMANAGER}/api/v2/alerts"):
         time.sleep(2)
-    print("알림이 모두 꺼졌습니다.")
+    print("All alerts are off.")
 
 
 if __name__ == "__main__":

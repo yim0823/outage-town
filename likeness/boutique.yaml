@@ -3,7 +3,7 @@
 # recommendation_server.py for who calls whom; loadgenerator/locustfile.py for who asks for what.
 # Nothing here was read off the recordings except where it says so.
 company: Online Boutique
-about: 공개 예제 상점 (실제 측정과 비교하려고 세운다)
+about: {ko: 공개 예제 상점 (실제 측정과 비교하려고 세운다), en: A public demo shop (built to compare with real measurements)}
 timezone: UTC
 starts: 2027-01-04 09:00
 busiest_hour: 9

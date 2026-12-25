@@ -27,7 +27,10 @@ from infra_sim import (
 from infra_sim.live import Live, Served
 from infra_sim.scenario import josa, outcome, wait_for_call
 from infra_sim.tools import Reply, Tools
+from infra_sim.words import speak
 from infra_sim.world import ActionRefused
+
+speak("ko")  # the words these tests look for
 
 HOME = Path(__file__).parent.parent
 COMPANIES = sorted((HOME / "companies").glob("*.yaml"))

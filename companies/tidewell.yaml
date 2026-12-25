@@ -1,20 +1,21 @@
 # 여행 예약 회사. 지어낸 회사다.
+# Online travel booking, made up.
 company: Tidewell
-about: 온라인 여행 예약 (가상)
+about: {ko: 온라인 여행 예약 (가상), en: Online travel booking (made up)}
 timezone: Asia/Seoul
 starts: 2027-01-04 11:00
 
 sites:
-  seoul: 서울
-  busan: {name: 부산, share: 0.5}
+  seoul: {ko: 서울, en: Seoul}
+  busan: {name: {ko: 부산, en: Busan}, share: 0.5}
 
 services:
-  web:       {name: 웹, rps: 90, calls: [search, booking]}
-  search:    {name: 검색, latency_ms: 60, calls: [inventory]}
-  booking:   {name: 예약, latency_ms: 50, calls: {payment: 0.4, inventory: 1, notify: 0.4}}
-  payment:   {name: 결제, latency_ms: 45, calls: [cardnet]}
-  inventory: {name: 재고, latency_ms: 25, replicas: 4}
-  notify:    {name: 문자 알림, latency_ms: 30, replicas: 2}
+  web:       {name: {ko: 웹, en: Web}, rps: 90, calls: [search, booking]}
+  search:    {name: {ko: 검색, en: Search}, latency_ms: 60, calls: [inventory]}
+  booking:   {name: {ko: 예약, en: Booking}, latency_ms: 50, calls: {payment: 0.4, inventory: 1, notify: 0.4}}
+  payment:   {name: {ko: 결제, en: Payment}, latency_ms: 45, calls: [cardnet]}
+  inventory: {name: {ko: 재고, en: Inventory}, latency_ms: 25, replicas: 4}
+  notify:    {name: {ko: 문자 알림, en: Text messages}, latency_ms: 30, replicas: 2}
 
 externals:
-  cardnet: {name: 카드사, latency_ms: 180}
+  cardnet: {name: {ko: 카드사, en: Card network}, latency_ms: 180}

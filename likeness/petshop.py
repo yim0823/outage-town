@@ -77,7 +77,7 @@ def main(folder: Path, seen: Path, records: Path) -> None:
             "notes": {"size": size, "done": about["metadata"]["reproducibility"]["command"][:160]},
         })  # fmt: skip
     records.write_text(json.dumps(out, ensure_ascii=False))
-    print(f"서비스 {len(usual)}개, 부르는 관계 {len(calls)}개, 장애 {len(out)}건")
+    print(f"{len(usual)} services, {len(calls)} calls between them, {len(out)} incidents")
 
 
 def _over(row: dict[str, list[float | None]], when: list[bool]) -> dict[str, float]:

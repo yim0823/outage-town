@@ -22,6 +22,9 @@ from infra_sim.likeness import LATENCY, OK, RATE, Record, another_day, nothing, 
 from infra_sim.live import Live, Served, tell
 from infra_sim.scenario import CURE, wait_for_call
 from infra_sim.tools import plug_in
+from infra_sim.words import speak
+
+speak("ko")  # the words these tests look for
 
 HOME = Path(__file__).parent.parent
 ONE = {"one": "한 곳"}

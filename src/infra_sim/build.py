@@ -19,6 +19,8 @@ from typing import Any
 
 import yaml
 
+from infra_sim.words import say
+
 RARE = 0.005  # a service with less than this part of the busiest one's requests is left out
 _STORE = re.compile(
     r"(?i)(^|[^a-z])(db|sql|pgsql|postgres|mysql|mongo|dynamodb|redis)([^a-z]|$)|database|-db\b"
@@ -34,7 +36,10 @@ class Draft:
     def yaml(self) -> str:
         said = "".join(f"# - {n}\n" for n in self.notes)
         body = yaml.safe_dump(self.company, allow_unicode=True, sort_keys=False, width=110)
-        return f"# 자동으로 만든 초안이다. 짐작한 것:\n{said}{body}"
+        head = say(
+            "자동으로 만든 초안이다. 짐작한 것:", "A draft, written by a program. What it guessed:"
+        )
+        return f"# {head}\n{said}{body}"
 
 
 def an_id(name: str, taken: Iterable[str]) -> str:
@@ -58,10 +63,16 @@ def from_seen(
     usual = {s: statistics.fmean(v) / per for s, v in rate.items() if v}
     busiest = max(usual.values(), default=0.0)
     kept = {s for s, r in usual.items() if r > busiest * RARE}
-    notes = [f"요청이 거의 없어 뺀 서비스 {len(numbers) - len(kept)}개: {', '.join(sorted(set(numbers) - kept))}"] if len(kept) < len(numbers) else []  # fmt: skip
+    notes = []
+    if gone := sorted(set(numbers) - kept):
+        why = say(
+            f"요청이 거의 없어 뺀 서비스 {len(gone)}개",
+            f"services left out, hardly any requests ({len(gone)})",
+        )
+        notes.append(f"{why}: {', '.join(gone)}")
     edges = list(dict.fromkeys((a, b) for a, b in calls if a in kept and b in kept and a != b))
     edges, looped = _no_loops(edges)
-    notes += [f"서로 부르는 고리를 끊느라 뺀 호출: {a} → {b}" for a, b in looped]
+    notes += _cut(looped)
 
     times: dict[tuple[str, str], float] = {}
     for b in kept:
@@ -97,13 +108,21 @@ def from_seen(
 
         for b in [b for b in waits if takes[s] and costs(b) > takes[s] * 1.5]:
             after[b] = waits.pop(b)
-            notes.append(f"{s}는 {b}의 답을 기다리지 않는 것으로 봄 (기다리면 지금보다 느려야 함)")
+            notes.append(
+                say(
+                    f"{s}는 {b}의 답을 기다리지 않는 것으로 봄 (기다리면 지금보다 느려야 함)",
+                    f"{s} does not wait for {b} (it would be slower than it is)",
+                )
+            )
         rest = sum(costs(b) for b in waits)
         if takes[s] and rest > takes[s] * 0.95:
             part = takes[s] * 0.95 / rest
             weighs = {b: w * part for b, w in weighs.items()}
             notes.append(
-                f"{s}가 묻는 것은 남들이 묻는 것보다 가볍다고 봄 (아니면 지금보다 느려야 함)"
+                say(
+                    f"{s}가 묻는 것은 남들이 묻는 것보다 가볍다고 봄 (아니면 지금보다 느려야 함)",
+                    f"what {s} asks for is lighter than what others ask (it would be slower than it is)",
+                )
             )
             rest = takes[s] * 0.95
         row["latency_ms"] = round(max(0.05, ((takes[s] or 0.005) - rest) * 1000), 3)
@@ -179,6 +198,11 @@ def _no_loops(edges: list[tuple[str, str]]) -> tuple[list, list]:
     return kept, dropped
 
 
+def _cut(looped: Iterable[tuple[str, str]]) -> list[str]:
+    why = say("서로 부르는 고리를 끊느라 뺀 호출", "call left out, to break a circle")
+    return [f"{why}: {a} → {b}" for a, b in looped]
+
+
 def _reached(company: dict[str, Any], notes: list[str]) -> dict[str, Any]:
     """Without the services no request ever gets to: they would only sit there."""
     services = company["services"]
@@ -189,7 +213,8 @@ def _reached(company: dict[str, Any], notes: list[str]) -> dict[str, Any]:
             seen.add(at)
             todo += [*services[at].get("calls", {}), *services[at].get("after", {})]
     if gone := [s for s in services if s not in seen]:
-        notes.append(f"아무 요청도 가지 않아 뺀 서비스: {', '.join(gone)}")
+        why = say("아무 요청도 가지 않아 뺀 서비스", "services left out, no request reaches them")
+        notes.append(f"{why}: {', '.join(gone)}")
     company["services"] = {s: row for s, row in services.items() if s in seen}
     return company
 
@@ -244,8 +269,16 @@ def from_kubernetes(name: str, text: str, front: str | None = None, rps: float =
         if below := [ids[b] for a, b in kept if a == w]:
             row["calls"] = below
         services[ids[w]] = row
-    notes = ["누가 누구를 몇 번 부르는지는 매니페스트에 없어 한 번으로 둠",
-             "걸리는 시간은 기본값(40ms), 고객 요청은 초당 %g건으로 둠" % rps]  # fmt: skip
-    notes += [f"서로 부르는 고리를 끊느라 뺀 호출: {a} → {b}" for a, b in looped]
+    notes = [
+        say(
+            "누가 누구를 몇 번 부르는지는 매니페스트에 없어 한 번으로 둠",
+            "how often one calls another is not in manifests: once",
+        ),
+        say(
+            f"걸리는 시간은 기본값(40ms), 고객 요청은 초당 {rps:g}건으로 둠",
+            f"how long anything takes: the default (40ms). Customers' requests: {rps:g} a second",
+        ),
+    ]
+    notes += _cut(looped)
     company = {"company": name, "sites": {"one": "one"}, "services": services}
     return Draft(_reached(company, notes), ids, notes)

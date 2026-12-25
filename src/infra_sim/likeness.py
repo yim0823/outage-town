@@ -19,6 +19,8 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from infra_sim.words import say
+
 LATENCY, RATE, OK = "latency", "request_rate", "ok"  # ok: the part of its requests it answered
 # (which way is worse, what somebody looking at the graph sees, what nobody would call a change):
 # half again as slow, one request in a hundred failing
@@ -65,10 +67,12 @@ class Score:
     rate_off: float  # request counts: how far off, as a part of the count (0.05 = 5%)
 
     def __str__(self) -> str:
-        return (
-            f"{self.records:3d}건 · 닮은 정도 {self.skill:6.1%} · 나빠진 서비스 찾음 "
-            f"{self.found[0]}/{self.found[1]} · 헛짚음 {self.false[0]}/{self.false[1]} · "
-            f"크기 2배 안 {self.within2[0]}/{self.within2[1]} · 요청 수 오차 {self.rate_off:.1%}"
+        found, false, within = (f"{a}/{b}" for a, b in (self.found, self.false, self.within2))
+        return say(
+            f"{self.records:3d}건 · 닮은 정도 {self.skill:6.1%} · 나빠진 서비스 찾음 {found} · "
+            f"헛짚음 {false} · 크기 2배 안 {within} · 요청 수 오차 {self.rate_off:.1%}",
+            f"{self.records:3d} incidents · likeness {self.skill:6.1%} · services that got worse, found "
+            f"{found} · false alarms {false} · within 2x {within} · requests off by {self.rate_off:.1%}",
         )
 
 

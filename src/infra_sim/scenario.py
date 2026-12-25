@@ -11,6 +11,7 @@ from typing import Any, Literal
 from pydantic import Field, ValidationError, field_validator
 
 from infra_sim.company import TOOLS, AlertRule, Company, CompanyError, _Strict, explain, read_yaml
+from infra_sim.words import say
 from infra_sim.world import DT, Flaw, World
 
 FOREVER = 10**9
@@ -49,7 +50,12 @@ def seconds(text: Any) -> float:
     """ "+1h20m" · "90s" · "45m" → seconds."""
     m = re.fullmatch(r"\+?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?", str(text).strip())
     if not m or not any(m.groups()):
-        raise ValueError(f"시간은 45m, 1h20m처럼 적습니다: {text!r}")
+        raise ValueError(
+            say(
+                f"시간은 45m, 1h20m처럼 적습니다: {text!r}",
+                f"write a time like 45m or 1h20m: {text!r}",
+            )
+        )
     h, mi, s = (int(x or 0) for x in m.groups())
     return float(h * 3600 + mi * 60 + s)
 
@@ -92,30 +98,44 @@ class Event(_Strict):
         return seconds(self.at)
 
     def problem(self, company: Company) -> str | None:
+        def no(ko: str, en: str) -> str:
+            return say(ko, en, company.language)
+
         if self.what == "tool":
             if self.tool is None:
-                return "어느 도구인지 tool에 적으세요"
-            return None if self.where in (None, *company.units) else f"'{self.where}'가 없습니다"
+                return no("어느 도구인지 tool에 적으세요", "say which one in tool")
+            if self.where in (None, *company.units):
+                return None
+            return no(f"'{self.where}'가 없습니다", f"there is no '{self.where}'")
         if self.what == "external_down":
-            return (
-                None if self.where in company.externals else f"외부 업체 '{self.where}'가 없습니다"
-            )
+            if self.where in company.externals:
+                return None
+            return no(f"외부 업체 '{self.where}'가 없습니다", f"there is no vendor '{self.where}'")
         if (
             self.what in ("slow_network", "lossy_network", "dns_down")
             and self.where in company.sites
         ):
             return None
         if self.what == "dns_down":
-            return f"'{self.where}'라는 지점이 없습니다"
+            return no(f"'{self.where}'라는 지점이 없습니다", f"there is no site '{self.where}'")
         if self.what == "cert_expired" and self.where in company.externals:
             return None
         if self.where not in company.units:
-            return f"'{self.where}'가 없습니다 (서비스@지점으로 적으세요)"
+            return no(
+                f"'{self.where}'가 없습니다 (서비스@지점으로 적으세요)",
+                f"there is no '{self.where}' (write service@site)",
+            )
         if self.what == "surge" and self.where not in company.fronts:
-            return f"'{self.where}'는 고객이 직접 부르는 서비스가 아닙니다"
+            return no(
+                f"'{self.where}'는 고객이 직접 부르는 서비스가 아닙니다",
+                f"customers do not reach '{self.where}' directly",
+            )
         if self.what == "bad_deploy" and self.effect in ("connections", "queries"):
             if not any(database(company, c) for c, _ in company.calls(self.where)):
-                return f"'{self.where}'가 쓰는 데이터베이스가 없습니다 (kind: database)"
+                return no(
+                    f"'{self.where}'가 쓰는 데이터베이스가 없습니다 (kind: database)",
+                    f"'{self.where}' uses no database (kind: database)",
+                )
         return None
 
     def apply(self, world: World) -> None:
@@ -180,7 +200,8 @@ class Scenario(_Strict):
     def check(self, company: Company) -> Scenario:
         for i, e in enumerate(self.events, 1):
             if why := e.problem(company):
-                raise CompanyError(f"{self.scenario}: {i}번째 일({e.what}): {why}")
+                at = say(f"{i}번째 일({e.what})", f"event {i} ({e.what})", company.language)
+                raise CompanyError(f"{self.scenario}: {at}: {why}")
         return self
 
     def world(self, company: Company) -> World:
@@ -228,16 +249,23 @@ def wait_for_call(world: World, limit: float = 6 * 3600) -> Call | None:
             since = _since(world, first.unit, first.rule)
             world.run_until(world.t + 180)
             at, name = world.when(since), world.company.say(first.unit)
-            says = (
-                f"{name}에 {at:%H:%M}쯤부터 {_KOREAN[first.rule.metric]} 알림이 왔는데 원인이 뭐야?"
+            ko, en = _SAID[first.rule.metric]
+            says = say(
+                f"{name}에 {at:%H:%M}쯤부터 {ko} 알림이 왔는데 원인이 뭐야?",
+                f"{name} has been alerting since about {at:%H:%M}: {en}. What is the cause?",
+                world.company.language,
             )
             return Call(world.t, first.unit, "alert", says)
         for u in fronts:
             bad = (world.value(u, "error_ratio") or 0) > 0.03
             hurt[u] = hurt[u] + DT if bad else 0.0
             if hurt[u] >= 600:
-                at = world.when(world.t - hurt[u])
-                says = f"{josa(world.company.say(u), '이', '가')} {at:%H:%M}쯤부터 안 된다는 고객 문의가 오는데 원인이 뭐야?"
+                at, name = world.when(world.t - hurt[u]), world.company.say(u)
+                says = say(
+                    f"{josa(name, '이', '가')} {at:%H:%M}쯤부터 안 된다는 고객 문의가 오는데 원인이 뭐야?",
+                    f"Customers say {name} has not been working since about {at:%H:%M}. What is the cause?",
+                    world.company.language,
+                )
                 return Call(world.t, u, "customers", says)
     return None
 
@@ -249,16 +277,16 @@ def _since(world: World, unit: str, rule: AlertRule) -> float:
     return i * DT
 
 
-_KOREAN = {
-    "request_rate": "요청 수",
-    "error_ratio": "에러가 늘었다는",
-    "latency_p95_seconds": "응답이 느리다는",
-    "cpu_ratio": "CPU가 높다는",
-    "memory_ratio": "메모리가 높다는",
-    "busy_worker_ratio": "처리 여유가 없다는",
-    "disk_ratio": "디스크가 찼다는",
-    "replicas_ready": "서버 수가 이상하다는",
-    "replicas_wanted": "서버 수가 이상하다는",
+_SAID = {
+    "request_rate": ("요청 수", "unusual request rate"),
+    "error_ratio": ("에러가 늘었다는", "more errors"),
+    "latency_p95_seconds": ("응답이 느리다는", "slow responses"),
+    "cpu_ratio": ("CPU가 높다는", "high CPU"),
+    "memory_ratio": ("메모리가 높다는", "high memory"),
+    "busy_worker_ratio": ("처리 여유가 없다는", "no room for more work"),
+    "disk_ratio": ("디스크가 찼다는", "disk nearly full"),
+    "replicas_ready": ("서버 수가 이상하다는", "wrong number of servers"),
+    "replicas_wanted": ("서버 수가 이상하다는", "wrong number of servers"),
 }
 
 
@@ -383,4 +411,9 @@ def draw_scenario(company: Company, seed: int, tries: int = 40) -> Scenario:
         world = drawn.world(company)
         if wait_for_call(world, limit=at * 60 + 3600) is not None:
             return drawn
-    raise CompanyError(f"{company.company}: {tries}번 뽑아도 고객이 느낄 만한 일이 없었습니다")
+    why = say(
+        f"{tries}번 뽑아도 고객이 느낄 만한 일이 없었습니다",
+        f"{tries} draws, and nothing a customer would notice",
+        company.language,
+    )
+    raise CompanyError(f"{company.company}: {why}")

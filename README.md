@@ -38,6 +38,7 @@ python -m infra_sim serve companies/marlow.yaml
 ```
 
 http://127.0.0.1:9305 를 열고, 서비스를 누르고, 장애를 고르세요. 60배로 돌리면 번지는 것이 금방 보입니다.
+한국어와 영어는 화면 오른쪽 위에서 바꿉니다. 터미널에 나오는 말까지 정하려면 명령에 `--lang ko`를 붙입니다.
 
 ## 진짜 장애 기록과 견줬습니다
 
@@ -96,10 +97,10 @@ python agents/simplest.py
 ```
 
 ```text
-당직 시작. 알림을 기다립니다.
-알림: ErrorRatioHigh error_ratio > 0.05 for 3m
-가장 최근 배포는 inventory-seo v4.9.0 입니다. 되돌립니다.
-알림이 모두 꺼졌습니다.
+On call. Waiting for an alert.
+Alert: ErrorRatioHigh error_ratio > 0.05 for 3m
+The newest release is inventory-seo v4.9.0. Rolling it back.
+All alerts are off.
 ```
 
 나쁜 배포일 때만 맞습니다. [agents/simplest.py](agents/simplest.py)는 표준 라이브러리만 쓴 짧은 파일이니, 여기서부터 이겨 보세요.
@@ -136,7 +137,7 @@ python -m infra_sim build --kubernetes manifests.yaml --name MyShop > mine/mysho
 - 지어낸 회사와 장면
 - 끼워 쓰는 도구 파일([tools/zabbix.py](tools/zabbix.py)가 본보기)
 - 공개된 다른 장애 기록과 견준 결과. 점수가 낮게 나온 것일수록 좋습니다
-- 관제 화면의 영어 번역
+- 설명서의 영어 번역
 
 회사 파일과 장면은 지어냈거나 공개 자료에서 온 것만 받습니다. 실제 회사의 것은 이름을 바꿨어도 받지 않습니다.
 
